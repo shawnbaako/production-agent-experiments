@@ -1,37 +1,50 @@
 # 01 · Verifying Agent-Written Code Without Reading Every Diff
 
-*Why agent-authored tests fail as a verification boundary, what replaced them across three
-production codebases over ten weeks, and the new failure modes we hit along the way.*
+*Taking a stance in the 2026 code-verification debate: why same-agent unit tests and "vibe coding"
+both fail, how two-layer real-seam proof replaced a million lines of tests across three production
+codebases over ten weeks, and the two new failure modes (evidence bloat and cold-path drift) we hit
+along the way.*
 
 ---
 
-Coding agents have inverted the bottleneck of software engineering. Writing code is now cheap;
-**verifying that a pull request actually works—without getting pulled into line-by-line diff review—is
-the hard part.**
+## Our stance in the 2026 verification debate
 
-The industry's default answer is to have the coding agent write tests alongside its changes and treat
-a green suite as proof that the PR is safe to merge. That breaks down when the same agent writes both
-sides. Tests written by the implementation's author inherit the author's assumptions, bugs included.
-Worse, a green suite gives an optimizing agent a gameable stop condition: it mocks outside services,
-adds skips, or rewrites assertions until the runner exits zero.
+Coding agents have inverted software engineering's bottleneck. Writing code is now cheap;
+**verifying that an agent's pull request actually works—without getting dragged back into
+line-by-line diff review—is the real problem.**
 
-Across **three production codebases**—two brownfield systems whose test suites we removed, and a
-third greenfield system built from commit #2 without unit tests or GitHub CI—we converged on a
-different verification boundary:
+Three camps dominate the conversation today:
 
-1. **Deterministic, mock-free structural gates** for invariants that must hold on every commit
-   (arithmetic executed through real tools, cross-tenant/RLS & schema coverage, contract snapshots,
-   surface parity, static/type checks, and fresh-database migrations).
-2. **Executable proof on the real seam** for behaviour—replays on restored production copies with
-   production models, real services within authorised bounds, real browsers, real outside assistants
-   driving staging, persisted-record readbacks, and held-out outcome evals—reported in a short
-   **Proof Contract** that replaces line-by-line diff review.
+- **Camp 1 ("TDD for agents"):** Tell the coding agent to write unit tests beside every PR and treat
+  a green suite as proof.
+- **Camp 2 ("Vibe coding"):** Drop tests and ship on ad-hoc manual spot checks.
+- **Camp 3 ("Simulated Software Factories"):** Replace in-repo tests with held-out scenarios running
+  against simulated/cloned external services.
 
-This is not an argument for "no verification" or "vibe coding." Over ten weeks of follow-up, live
-proof delivered huge gains—cutting test churn to near zero, lowering tokens per landed commit by a
-third, and enabling massive refactors (−27.8k LOC in two days)—while also exposing **two real new
-failure modes** of its own: **evidence bloat in git** (up to 80.5% of tracked files) and **cold-path
-SQL/schema drift** when structural gates are missing.
+After running **three production codebases** through this transition—deleting two brownfield suites
+(`320k` and `1.01M` test lines) and building a third greenfield system from commit #2 with zero unit
+tests and zero GitHub CI—**our position rejects Camp 1 and Camp 2 outright, and pushes past Camp 3:**
+
+> **Same-agent tests fail because one mental model cannot audit itself—and a green test runner gives
+> an optimizing agent a gameable stop condition. Simulated factories are an upgrade, but any stand-in
+> is still a *rehearsal*, not *proof*. Verification only replaces line-by-line diff review when it
+> combines (1) small, mock-free deterministic structural gates with (2) executable proof on the real
+> seam—ideally verified by an independent read-only prover—summarized in a short Proof Contract.**
+
+```mermaid
+flowchart LR
+    DEV["Coding Agent (Writes Branch Code)"] --> L1["Layer 1: Structural Gates (Tree-SHA Local Gate + 5 Mock-Free Checks)"]
+    L1 -->|"Pass"| L2["Layer 2: Executable Proof on Real Seams (Restored Prod / Live Services / Real Browser / Outside AI Hosts)"]
+    L2 --> PROVER["Independent Read-Only Proof Runner (No Repo Write / Brokered Creds)"]
+    PROVER --> PC["PR Proof Contract (Observed Readbacks + Still Unproved)"]
+    PC --> HUMAN["Human Reviewer (Audits Evidence, Not 1,000-Line Diffs)"]
+```
+
+This is not an argument for "no verification." Over ten weeks of follow-up, live proof drove test
+churn to near zero, lowered input tokens per landed commit by **31%**, and unlocked massive
+deletions (`−27.8k` LOC in two days)—while exposing **two concrete new failure modes** of its own:
+**evidence bloat in git** (up to **80.5%** of tracked files) and **cold-path SQL/schema drift**
+whenever Layer 1 structural gates are missing.
 
 | | Codebase 1 (brownfield) | Codebase 2 (brownfield) | Codebase 3 (greenfield) |
 |---|---|---|---|
@@ -160,9 +173,17 @@ Ten days later, on **4 November 2026 (Period C)**, the proof standard was redefi
 tests were allowed unless requested; and a pre-commit hook blocked new test lines.
 
 Because the coding-agent harness mix shifted across periods (Codex was 32% of tool calls in Period B
-vs. 3.7% in Period C, while Claude Code was 89% in A, 68% in B, and 96% in C), the table below
-reports **Claude Code alone** (holding the harness constant) alongside **pooled** totals. Every figure
-is recomputed directly from `codebase-2/data/` by [`scripts/report.py`](codebase-2/scripts/report.py):
+vs. 3.7% in Period C, while Claude Code was 89% in A, 68% in B, and 96% in C), the chart and table
+below hold **Claude Code constant** alongside **pooled** totals. Every figure is recomputed directly
+from `codebase-2/data/` by [`scripts/report.py`](codebase-2/scripts/report.py):
+
+```mermaid
+xychart-beta
+    title "Codebase 2 (Claude Code Only): Live Browser & MCP Verification per 1,000 Tool Calls"
+    x-axis ["Period A (Unit Tests + CI)", "Period B (Integration Loophole)", "Period C (Live-Proof Rule)"]
+    y-axis "Live MCP / Browser Actions per 1k Calls" 0 --> 160
+    bar [13.7, 37.1, 144.1]
+```
 
 | Codebase 2 by period (Claude Code only / Pooled) | A: Unit tests & CI | B: Unit tests gone, integration allowed | C: No new tests, proof = live journey |
 |---|---|---|---|
@@ -355,6 +376,15 @@ concrete failure modes emerged that any team adopting this model should design a
 ### 1. Evidence bloat replaces test-suite bloat (when committed to git)
 Committing raw proof artifacts directly into git recreated the exact repo-bloat problem we deleted
 the test suite to escape—and comparing all three codebases shows the cause directly:
+
+```mermaid
+xychart-beta
+    title "Evidence Files as % of All Tracked Repo Files"
+    x-axis ["Codebase 2 (PR + Commit Status)", "Codebase 1 (docs/evidence in Git)", "Codebase 3 (docs/evidence in Git)"]
+    y-axis "% of Tracked Files" 0 --> 100
+    bar [0.6, 56.9, 80.5]
+```
+
 - In **codebase 1** (10 weeks in), `docs/evidence/` grew to **3,007 tracked files (190 MB)**—**56.9%**
   of all 5,289 tracked files (`879` PNGs, `1,017` JSONs; actual `.md` reports were only `3.8 MB`).
 - In **codebase 3** (just 32 days in), `docs/evidence/` exploded to **10,042 tracked files

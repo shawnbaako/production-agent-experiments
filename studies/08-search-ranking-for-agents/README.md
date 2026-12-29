@@ -1,19 +1,41 @@
 # 08 · Decision Models Beat Specialist Rerankers for Agent Search
 
-*Pointwise yes/no decision models vs. a purpose-built cross-encoder (`bge-reranker-v2-m3`) and
-multilingual embeddings across 11 languages—on ranking quality, calibrated "nothing matches" signals,
-exclusions, and prompt-injection safety.*
+*Challenging the default "embeddings + cross-encoder" retrieval stack: why pointwise yes/no decision
+models beat a purpose-built reranker (`bge-reranker-v2-m3`) across 11 languages on ranking quality,
+exclusions, and calibrated "nothing matches" abstention—and how to harden them against prompt
+injection.*
 
 ---
 
-The textbook retrieval stack for AI agents pairs first-stage embeddings with a **purpose-built
-cross-encoder reranker** (such as `bge-reranker-v2-m3`). On agent search, that specialist middle
-layer underperformed on every axis that matters.
+## Our stance on the agent-search retrieval stack
+
+The textbook RAG and agent-search blueprint treats a **purpose-built cross-encoder reranker** (like
+`bge-reranker-v2-m3`) as the automatic second stage after embeddings.
 
 Across a production multilingual travel search and a pinned 11-language public Wikivoyage replica,
-replacing a purpose-built cross-encoder with a **pointwise decision model** (asking one batched
-yes/no question per candidate: *"Does listing N match what the traveler asked for?"*) delivered
-four clear wins:
+that specialist middle layer failed on every axis an AI assistant actually needs:
+
+> **Skip the purpose-built cross-encoder reranker for agent search. On modern multilingual
+> embeddings (`EmbeddingGemma 2`), `bge-reranker-v2-m3` added zero ranking lift (`−0.011` NDCG@10),
+> broke down on exclusions (`0.631` NDCG@10), and could not tell the assistant when nothing
+> matched (falsely flagging `68–80%` of full matches). Pair a per-script multilingual embedding
+> gate with a pointwise decision model—isolating every untrusted listing in its own question and
+> returning a calibrated three-band abstention signal (`< 0.3` / `0.3–0.5` / `>= 0.5`) to the
+> assistant.**
+
+```mermaid
+flowchart LR
+    Q["User Query (11 Languages, Exclusions, No-Match Cases)"] --> S1["Stage 1: Per-Script Multilingual Embedding Gate (EmbeddingGemma 2)"]
+    S1 -->|"Top-30 Candidates"| S2["Stage 2: Per-Listing Isolated Decision-Model Questions (Sanitized Text + Random Marker)"]
+    S2 -->|"Calibrated Probabilities"| S3["Stage 3: 3-Band Abstention Signal to Assistant"]
+    S3 --> B1["Under 0.3: Nothing Matches (0% Full-Match Loss)"]
+    S3 --> B2["0.3 to 0.5: Partial Fits Only (State What Is Missing)"]
+    S3 --> B3["0.5 or higher: Direct Match Found"]
+```
+
+Replacing the specialist cross-encoder with a **pointwise decision model** (one batched yes/no
+question per candidate: *"Does listing N match what the traveler asked for?"*) delivered four clear
+wins:
 
 1. **Much stronger ranking—while the specialist reranker didn't beat the embedding.** The decision
    model (`Jev 1.14`) beat `bge-reranker-v2-m3` by **`+0.155` NDCG@10** in production (`0.970` vs
@@ -33,11 +55,10 @@ four clear wins:
    (p50) for `$0.0002–$0.0003` per search—matching `bge` on a dedicated RTX 3080 Ti (`0.30 s`) while
    avoiding CPU reranking latency (`11–13 s`) and GPU hosting overhead.
 
-Two companion lessons from deploying this stack in production complete the architecture: **gate
-first-stage embeddings per script** (an English-only embedding passed English checks while returning
-`0/335` production hits in five non-Latin scripts), and **isolate each listing inside its own
-question** (preventing prompt injection in untrusted listing text from suppressing neighboring
-scores).
+Two production hardening rules complete the architecture: **gate first-stage embeddings per script**
+(an English-only embedding passed English checks while returning `0/335` production hits in five
+non-Latin scripts), and **isolate each listing inside its own question** (preventing prompt
+injection in untrusted listing text from suppressing neighboring scores).
 
 | Headline comparison (held-out test split) | Production (`152` ranked, `40` no-match) | Public replica (`96` ranked, `96` no-match) |
 |---|---:|---:|
@@ -84,6 +105,14 @@ pinned in [`pools.py`](pools.py)).
 ---
 
 ## 2. Why the decision model beat the specialist reranker on ranking
+
+```mermaid
+xychart-beta
+    title "Public 11-Language Replica: Ranking Quality (NDCG@10)"
+    x-axis ["Pool", "BM25", "Nomic v1.5", "bge Cross-Enc", "EmbGemma 2", "Decision (Jev)"]
+    y-axis "NDCG@10" 0 --> 1.0
+    bar [0.394, 0.574, 0.595, 0.772, 0.783, 0.919]
+```
 
 | Arm | Production NDCG@10 | Replica NDCG@5 | Replica NDCG@10 | Replica MRR | Replica Recall@5 |
 |---|---:|---:|---:|---:|---:|
@@ -151,6 +180,14 @@ in production) on no-match searches.
 Sweeping the abstention threshold across `0.3`, `0.5`, and `0.7` on the replica test split (`192`
 searches: `96` true no-match, `40` partial-only with best grade 2, `56` full-match with best grade 3)
 makes the contrast unmistakable:
+
+```mermaid
+xychart-beta
+    title "Full-Match Searches Falsely Flagged as No-Match (% of 56 Full Matches)"
+    x-axis ["Jev < 0.3", "Jev < 0.5", "Jev < 0.7", "bge < 0.3", "bge < 0.5", "bge < 0.7"]
+    y-axis "False Abstention Rate (%)" 0 --> 100
+    bar [0, 7, 23, 68, 77, 80]
+```
 
 | Model | Cut-off | True no-match caught (`n=96`) | Partial-only flagged (`n=40`) | Full-match falsely flagged (`n=56`) |
 |---|---|---:|---:|---:|

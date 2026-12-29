@@ -1,30 +1,51 @@
 # 03 · Nine Placements for a Decision Model, One That Survived
 
-*Why offline accuracy did not decide what stayed in production: every fixed router, middleware
-guard, output checker, and post-run reviewer was deleted within days, and only a visible tool in
-the agent's hands survived.*
+*Taking a stance against the "decision-model middleware" trend: why offline accuracy did not decide
+what stayed in production, why every fixed router, tool guard, output checker, and post-run
+reviewer was deleted within days, and why only a visible tool in the agent's hands survived.*
 
 ---
 
-Small "System One" decision models (models like Jev or Clef that answer a typed question—yes/no,
-choice, or score—with a calibrated probability for a fraction of a cent) invite teams to wire them
-everywhere: routing prompts before the agent runs, guarding tool calls, checking every sentence of
-output, and reviewing finished trajectories.
+## Our stance on decision models in agent harnesses
 
-We tested **nine placements** in a production assistant (DeepSeek V4.1 Flash + TypeSafe Jev
-1.13/1.14 via OpenRouter). **Four measured well offline and shipped in a single day; three of those
-four were deleted within eight days.** Offline accuracy did not decide a single outcome—**placement**
-did: who decided to invoke the model, what context it saw, and who acted on its answer.
+Small "System One" decision models—models like Jev or Clef that answer a typed question (yes/no,
+choice, or score) with a calibrated probability for a fraction of a cent—have sparked a popular
+2026 harness pattern: **wire them around your agent as middleware.** Route prompts before the agent
+starts, guard tool calls silently inside the harness, fact-check every sentence of output, and
+grade every finished trajectory.
 
-The one placement that survived—a **set-filter tool**—is the only one the agent chooses to call
-itself, writing its own question and reading back a ranked list rather than obeying a silent cut-off.
-(The routing cases are reproducible in [`routing/`](routing/), and our pinned-public-data benchmark
-of a decision model as an agent search reranker lives in
-[study 08](../08-search-ranking-for-agents/).)
+After testing **nine placements** in a production assistant (DeepSeek V4.1 Flash + TypeSafe Jev
+1.13/1.14 via OpenRouter)—shipping four that scored brilliantly offline and deleting three of those
+four within eight days—our stance is direct:
+
+> **Stop wrapping your agent in decision-model middleware. Every fixed-path placement we tried
+> became a context-blind authority that fought the agent, double-checked the wrong evidence, or
+> dumped unread flags onto a dashboard. The only placement that survived puts the decision model
+> *inside* the agent's visible tool list and returns ranked probabilities—never a silent threshold
+> cut-off.**
+
+Offline accuracy did not decide a single survivor. **Placement** did: who chose to invoke the model,
+what evidence it saw, and who acted on its answer. (The routing probe is reproducible in
+[`routing/`](routing/), and our pinned 11-language benchmark of a decision model as an agent search
+reranker lives in [study 08](../08-search-ranking-for-agents/).)
 
 ---
 
-## 1. The nine placements and their fates
+## 1. Visual map: eight dead middleware placements vs. one surviving tool
+
+```mermaid
+flowchart LR
+    IN["Incoming Event / Request"] --> D1["X Event Tagger (Never Shipped)"]
+    IN --> D2["X Priority Side-Layer (Dropped)"]
+    IN --> D3["X Pre-Agent Subject Picker (Deleted Day 9)"]
+    IN --> D4["X Model Router (Deleted - 9/9 Default)"]
+    IN --> AGENT["Main Agent Loop"]
+    AGENT <-->|"Chooses When to Ask & Reads Top-N"| SURV["SURVIVED: Visible Set-Filter Tool (Ranked Probabilities)"]
+    AGENT --> D5["X Inside-Tool Repeat Guard (Deleted Day 1)"]
+    AGENT --> D6["X Sentence Output Checker (Deleted Day 1)"]
+    AGENT --> D7["X Image Output Picker (Dropped - Silent Gateway Drop)"]
+    AGENT --> D8["X Post-Run Reviewer (Deleted Day 8 - Unread Page)"]
+```
 
 Experiments ran on 2026-10-18 with frozen question wordings, dev-split thresholds, and held-out
 evaluation (`~$6.30` total spend, `< $1` on Jev; reference labels authored by Claude with a 24-label
@@ -44,34 +65,31 @@ spot audit finding zero disagreement):
 
 ---
 
-## 2. Why the high-scoring placements still got deleted
+## 2. Why high offline scores still died in production
 
-Every placement that scored well offline and died in production failed for an architectural reason,
-not a modeling one:
+Every high-scoring placement failed for an **architectural** reason, not a modeling one:
 
-- **The output checker (deleted in 24 hours):** In production it flagged ~25% of every draft. Our
-  own evaluation showed why: in real research dossiers, **59% of sentences** were unsupported by the
-  *cited* sources given to the checker, and **46% of all sentences** were true facts pulled from
-  *other* tools the agent had read (CRM records, earlier threads, HTTP error responses). Checking
-  cited sources alone verified the wrong evidence set beside a human approval step that didn't move.
-  (Giving a checker everything the agent read eliminates that mismatch, though two snags remain:
-  non-claims like greetings and offers still trigger false flags unless filtered first, and
-  short-window local checkpoints truncate full traces.)
-- **The `"already done?"` tool guard (deleted in 24 hours):** It found 3× more repeats than exact-ID
-  matching, over-flagged, and was one of four repeat guards stacked on the exact same symptom—separate
-  background agents running without seeing each other's pending work. Consolidating into one agent
+- **The output checker (deleted in 24 hours):** Flagged ~25% of every draft in production. Why? In
+  real research dossiers, **59% of sentences** were unsupported by the *cited* sources passed to
+  the checker, and **46% of all sentences** were true facts pulled from *other* tools the agent had
+  read (CRM records, earlier threads, HTTP error responses). Checking cited sources alone audited
+  the wrong evidence set right beside an existing human approval step. (Passing every tool result
+  fixes the evidence mismatch, though non-claims like greetings still trigger false flags and
+  short-window local checkpoints truncate long traces.)
+- **The `"already done?"` tool guard (deleted in 24 hours):** Caught 3× more repeats than exact-ID
+  matching, over-flagged anyway, and was one of four guards stacked on the exact same architectural
+  disease—separate background agents running blind to each other's work. Folding into one agent
   removed the root cause ([study 02](../02-one-agent-loop/)).
-- **The post-run reviewer (deleted after 8 days):** Reviewed 27 production runs and flagged 4 cleanly—
-  onto an operations page nobody acted on. A flag that neither feeds back into the next run nor
-  reaches a decision-maker is pure waste.
-- **The model router (removed immediately):** Accurate offline and irrelevant in production. Only
-  two profiles were eligible for tool-using subtasks, so the router chose the default `9/9` times.
-  Even with all four profiles offered ([`routing/`](routing/)), a free keyword rule hit `93.4–97.4%`
-  vs. `98.7–100%` for tuned Jev/Clef prompts.
+- **The post-run reviewer (deleted after 8 days):** Audited 27 production runs and flagged 4 cleanly—
+  onto an operations page nobody acted on. A verifier whose signal reaches no actor is pure overhead.
+- **The model router (removed immediately):** Accurate offline (`100%`), pointless in production.
+  Only two profiles were eligible for tool-using subtasks, so it chose the default `9/9` times. Even
+  with all four profiles offered ([`routing/`](routing/)), a free keyword rule hit `93.4–97.4%` vs.
+  `98.7–100%` for tuned Jev/Clef prompts.
 
 ---
 
-## 3. Why the one survivor worked—and its one hidden condition
+## 3. Why the one survivor worked—and its hidden visibility condition
 
 | Placement | Who acts on the score | Fate |
 |---|---|---|
@@ -81,50 +99,60 @@ not a modeling one:
 | After the run | Nobody | Removed |
 | **As a visible agent tool** | **The agent, when the task warrants scanning a set** | **Kept** |
 
-With the set filter in its visible tool list, the agent wrote its own yes/no question (often better
+With the set filter in its visible tool list, the agent wrote its own yes/no question (often sharper
 than our hand-written templates), skipped the tool when a narrow client filter sufficed, and read
-the top of the ranked list itself—nothing downstream acted blindly on raw probabilities.
+the top of the ranked list itself—no downstream code acted blindly on a raw probability cut-off.
 
 **The visibility condition:** In a scratch-mailbox test (`n=1` trial per arm, DeepSeek V4.1 Flash),
 the agent invoked the set filter on **`3/3` mailbox-wide requests** when listed directly—finding
 **`30/30`** planted items (adding `~$0.03` per 1,500 threads while cutting main-agent spend
-`15–46%`)—and invoked it **`0/12` times** when hidden behind tool search (`22/30` found, matching
-`23/30` with the tool absent).
+`15–46%`)—and invoked it **`0/12` times** when hidden behind tool search (`22/30` found, identical
+to `23/30` with the tool absent). If a decision-model tool is meant to replace brute-force scanning,
+it must sit in the primary visible tool list.
 
 ---
 
 ## 4. Two operational traps from the dropped experiments
 
-### Trap 1: A `200 OK` gateway does not prove your multimodal input arrived
+### Trap 1: Strong rankings hide brutal threshold fragility
+Rewording the `"already done?"` predicate flipped **27 of 86 answers**. Across our set-filter
+checks, dev-fitted thresholds ranged from **`0.19` to `0.99`** across questions and models, and
+rewording a single question flipped dozens of binary decisions—even while **ranking AUROC stayed
+`≥ 0.998`**:
+
+```mermaid
+xychart-beta
+    title "Answers Flipped by One Question Rewording (While Ranking AUROC Stayed >= 0.998)"
+    x-axis ["Clef", "Jev 1.14", "Clef Flash", "Laya (Local)"]
+    y-axis "Flipped Binary Decisions" 0 --> 60
+    bar [9, 26, 37, 54]
+```
+
+*(Note: local checkpoint Laya matched hosted models on plain factual questions but dropped on
+judgment and required temperature recalibration.)* Any middleware wired to a hard probability cut
+inherits that brittleness; handing the ranked top-N to the agent avoids it completely.
+
+### Trap 2: A `200 OK` gateway does not prove your multimodal payload arrived
 In the image-selection experiment, we sent images in the vendor's native format (top-level `assets`
 map + opt-in header) through an OpenRouter gateway that forwarded only `state` and `questions`.
 **Every call returned `HTTP 200` with a usage receipt**—including malformed images, unreferenced
 images, and missing headers—while the model answered `"first"` `106/106` times. The cheapest sanity
 check is comparing `input_tokens` with and without the attachment: they were identical.
 
-### Trap 2: A strong ranking does not imply a stable cut-off threshold
-Rewording the `"already done?"` predicate flipped **27 of 86 answers**. Across our set-filter
-checks, dev-fitted thresholds ranged from **`0.19` to `0.99`** across questions and models, and
-rewording a single question flipped **`9` answers on Clef, `26` on Jev 1.14, `37` on Clef Flash, and
-`54` on the open local checkpoint Laya** (which matched hosted models on plain factual questions but
-dropped on judgment and needed temperature recalibration)—even while **ranking AUROC stayed
-`≥ 0.998`**. Any pipeline wired to a hard probability cut inherits that fragility; handing the ranked
-top-N to the agent does not.
-
 ---
 
 ## 5. Practitioner rules for placing decision models
 
 1. **Give the decision model to the agent as a visible tool, not as fixed middleware in its path.**
-   If the agent can't choose when to ask, the decision model is making context-blind calls for it.
-2. **Return ranked probabilities, never a silent cut-off.** Rankings survive rewording; thresholds
-   do not.
-3. **Never route with a model when a keyword rule or single default covers production traffic.**
+   If the agent cannot decide when to ask, the decision model is making context-blind calls for it.
+2. **Return ranked probabilities, never a silent cut-off.** Rankings survive rewording (`AUROC ≥
+   0.998`); hard thresholds do not.
+3. **Never deploy a learned router when a keyword rule or single default covers production traffic.**
 4. **Always run a token-count blind control on new gateway fields** (especially images/attachments)
    so a silent `200 OK` drop never wastes an eval.
-5. **Feed verifier signals into an actor—or delete the verifier.** Unread dashboard flags and
+5. **Wire verifier signals into an actor—or delete the verifier.** Unread dashboard flags and
    duplicate-work guards around split agents are maintenance debt, not safety.
-6. **If you build an output checker, pass the full evidence the writer read and skip non-claims.**
+6. **If you build an output checker, pass every tool read the writer saw and filter out non-claims.**
 
 ---
 

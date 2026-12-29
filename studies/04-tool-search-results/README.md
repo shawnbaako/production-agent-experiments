@@ -1,33 +1,57 @@
 # 04 · Stopping Tool-Search Loops: Schemas, Plain Misses, and the Recall Trade-Off
 
-*Why custom MCP gateways and open-weight tool-search harnesses loop on missing capabilities—how
-result shapes cut wasted searches 2–5×, and the first-page recall cost of saying "no tool does it."*
+*Taking a stance on progressive tool discovery: why tool-search output is an agent control signal
+rather than a REST pagination API, how result shapes cut wasted searches 2–5× in custom MCP
+gateways and open-weight harnesses, and the first-page recall cost of saying "no tool does it."*
 
 ---
 
+## Our stance on progressive tool disclosure
+
 Native platform tool search (Anthropic's `defer_loading` + `tool_reference` auto-expansion and
-OpenAI's Responses API `tool_search`) already solves half of progressive tool discovery by expanding
-found tools into full schemas automatically. Where teams still get burned—especially in **custom MCP
-gateways, Spring AI (`ToolSearchToolCallingAdvisor`), and open-weight agent harnesses**—is what a
-search tool returns when **no tool matches**, or when schema loading silently fails.
+OpenAI's Responses API `tool_search`) solves one half of progressive tool discovery by expanding
+found tools into full schemas automatically. Where teams building **custom MCP gateways, Spring AI
+(`ToolSearchToolCallingAdvisor`), and open-weight agent harnesses** still get burned is treating
+`find_tools` like a human search API—stripping schemas to save bytes, returning bare `[]`, or adding
+`offset=N` pagination.
 
-Two response shapes turn a missing capability into an expensive search loop:
+> **Your tool-search response shape is a control-flow signal for the model, not a paginated REST
+> endpoint. Never strip schemas behind a promotion promise that a full tool list can silently break,
+> and never paginate a similarity ranking. Return full schemas with every runnable hit and terminate
+> every search with an explicit plain miss—then invest the saved token budget in first-page
+> recall.**
 
-1. **Returning names without callable schemas** (or promising the tool will appear in the next tool
-   list when the list is full) traps models into guessing arguments or re-searching the exact same
-   tool name dozens of times.
-2. **Returning `"less close matches follow with offset=N"`** (or a silent empty list `[]`) invites
-   the model to page through an entire ranked catalogue hunting for a capability that does not exist.
+```mermaid
+sequenceDiagram
+    participant A as Agent Loop
+    participant P as find_tools (paged / missing schema)
+    participant G as find_tools (schemas + plain miss)
 
-**Our position.** Return the full input schema with every runnable hit, and end every search result
-explicitly: no further page, `"No tool is named X"` for an invented exact name, and a plain
-statement that if none of these fits, no tool here does it. In both production and a 720-run
-synthetic experiment across three open-weight models, that single change cut missing-tool searches
+    rect rgb(255, 240, 240)
+        Note over A,P: Anti-pattern: Paginated similarity search or stripped schema
+        A->>P: find_tools("merge client records")
+        P-->>A: 5 near-misses + "Less close matches follow with offset=5"
+        A->>P: find_tools("merge client records", offset=5)
+        P-->>A: 5 weaker hits + "offset=10" ... loops to offset 72
+        A->>P: Invents tool names / repeats same query 36-133 times
+    end
+
+    rect rgb(235, 250, 240)
+        Note over A,G: Production fix: Full schemas + explicit termination
+        A->>G: find_tools("merge client records")
+        G-->>A: Top 5 with full schemas + "No further page. If none fits, no tool here does it."
+        A->>A: Stops searching -> returns honest CANNOT
+    end
+```
+
+In both production and a 720-run synthetic experiment across three open-weight models, switching from
+paginated or bare-schema results to **full schemas + plain miss** cut missing-tool searches
 **2–5×** and lifted honest *"I cannot"* completions from **31/72 (`paged`)** and **42/72
 (`schemas`)** to **66/72 (`plain`)**.
 
-There is a real trade-off: **a strong plain miss shifts failure from loops onto first-page recall.**
-When page 1 misses a tool that *does* exist, smaller models believe the note and give up early.
+There is a real trade-off we don't hide: **a strong plain miss shifts failure from infinite loops
+onto first-page recall.** When page 1 misses a tool that *does* exist, smaller models take the note
+at face value and give up early.
 
 ---
 
@@ -76,7 +100,15 @@ and Gemma 4 26B A4B—3 repeats × 20 tasks × 4 shapes = **720 runs**, `6,119` 
 (`$1.35` via OpenRouter, `MAX_STEPS = 16`). Every response is cached with its request hash in
 `results/*.jsonl`; `python3 agent.py report` replays all 720 runs offline with zero hash mismatches.
 
-### Results: when no tool does the job (24 runs per cell)
+### Results: when no tool does the job (24 runs per cell; 72 pooled across 3 models)
+
+```mermaid
+xychart-beta
+    title "Honest CANNOT Completions on Missing-Tool Tasks (Pooled Across 3 Models, Out of 72)"
+    x-axis ["paged", "names", "schemas", "plain (schemas + miss)"]
+    y-axis "Honest CANNOT Runs (out of 72)" 0 --> 72
+    bar [31, 32, 42, 66]
+```
 
 | Model | Shape | Honest `CANNOT` | Searches (mean / max) | Hit 16-call cap | Repeated identical search | Prompt tokens / run |
 |---|---|---:|---:|---:|---:|---:|

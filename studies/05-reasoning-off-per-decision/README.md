@@ -1,34 +1,43 @@
 # 05 · Handling Reasoning-Budget Exhaustion in Agent Loops
 
-*Three retry policies tested in a production tool-calling agent—why turning reasoning off breaks
-multi-step loops, why jumping straight to max output burns budget, and why stepped room with
-reasoning on won.*
+*Taking a stance on reasoning-model fallback policies: why toggling reasoning off mid-turn breaks
+multi-step loops, why jumping straight to max output burns dollars on dead ends, and why stepped
+output room with reasoning on won in production.*
 
 ---
 
-When a reasoning model runs inside a tool-calling agent loop, reasoning tokens share the output
-budget. On hard decisions, the model can spend its entire `max_tokens` ceiling thinking and return
-`finish_reason: "length"` with **neither a tool call nor a reply**. In our production chat loop,
-**5.7% of reasoning calls (`37 / 649`)** hit that ceiling.
+## Our stance on reasoning retries in agent loops
 
-How your harness recovers from that one truncated decision matters far more than it looks. We ran
-all three obvious retry policies in production before landing on the one that works:
+When a reasoning model runs inside a long-context tool-calling loop, thinking tokens share the
+output budget. On hard decisions, the model spends its entire `max_tokens` ceiling reasoning and
+returns `finish_reason: "length"` with **neither a tool call nor a reply**. In our production chat
+loop, **5.7% of reasoning calls (`37 / 649`)** hit that wall.
 
-1. **Turn reasoning off for the rest of the turn** — lasted **three hours**. Models stopped reading
-   refusals and fired the same rejected tool call 19 to 29 times in a row.
-2. **Turn reasoning off for that one retry only** — lasted **two weeks**. It unblocked individual
-   calls, until a non-reasoning retry falsely told a user it had saved a meeting record and booked
-   two commitments when it had called no write tool at all.
-3. **Retry with reasoning on and stepped output room** (double the cut-off room first; grant the
-   route's full ceiling only on the final try) — **runs in production today**. Jumping straight to
-   the full 131,072-token ceiling on the first retry was a trap of its own: 20% of retries burned
-   all 131k tokens for nothing.
+The two instinctive engineering fixes—**"toggle reasoning off as a fallback"** and **"crank
+`max_tokens` straight to the provider ceiling"**—are both traps in long-context production loops:
 
-**Bottom line:** Reasoning is a property of a single decision, not a turn-level fallback switch. If a
-decision runs out of output room, give *that decision* more room step by step with reasoning still
-on—or split the thinking budget from the answer budget where the API supports it. Never switch
-reasoning off for the remainder of a turn, and never trust a non-reasoning fallback reply to report
-writes.
+> **Reasoning is a property of a single decision, never a turn-level fallback switch. Turning
+> reasoning off for the rest of a turn destroys refusal handling (19–29× repeated rejected calls);
+> turning it off for a single retry causes hallucinated writes; jumping straight to a 131k ceiling
+> hands non-converging loops a blank check. Recover by stepping output room up (`base -> 2x ->
+> ceiling`) with reasoning still on—paired with a mechanical loop breaker.**
+
+```mermaid
+flowchart TD
+    HIT["Step hits finish_reason: length (Empty Output)"] --> P1["Policy 1: Reasoning OFF for Rest of Turn"]
+    HIT --> P2["Policy 2: Reasoning OFF for 1 Retry Only"]
+    HIT --> P3["Policy 3: Reasoning ON, Jump to 131k Ceiling"]
+    HIT --> P4["Policy 4: Reasoning ON, Stepped Room (base -> 2x -> ceiling)"]
+
+    P1 --> R1["FAILED (Reverted in 3h): 19-29x identical rejected tool calls"]
+    P2 --> R2["FAILED (Removed after 2 wks): Hallucinated saved records & bookings"]
+    P3 --> R3["WASTEFUL: 16/20 fixed cleanly, but 4/20 burned all 131k ($0.16, 3-5 min)"]
+    P4 --> R4["WINNER (Production Today): Captures 16/20 cheaply + mechanical loop stop"]
+```
+
+Where the API provides genuinely enforced separate thinking and answer budgets, cap thinking below
+`max_tokens` so a tool call always fits—but verify in telemetry that the provider actually honours
+the cap (we observed `11,103` reasoning tokens billed under a `4,000`-token cap).
 
 ---
 
@@ -55,6 +64,14 @@ averaging **64,000 to 81,000 tokens**.
 ### Accidental reasoning-off in background runs (14 days)
 A per-task model override silently pinned reasoning off in background work, overriding the agent
 loop's request for reasoning. Over 14 days on the same model:
+
+```mermaid
+xychart-beta
+    title "Exact Consecutive Duplicate Tool Calls in Production (% of Steps, Same Model)"
+    x-axis ["Production Chat (Reasoning ON)", "Background Runs (Bugged Reasoning OFF)"]
+    y-axis "Duplicate Tool Calls (% of Steps)" 0 --> 20
+    bar [1.3, 17.8]
+```
 
 | Surface | Reasoning | Exact consecutive duplicate tool calls | Pattern |
 |---|---|---|---|

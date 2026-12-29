@@ -1,20 +1,42 @@
 # 06 · When an Agent Trusts Its Own Past Refusal Over Its Tool List
 
-*How one false "no tool exists" sentence in conversation history overrides system prompts and live
-tool definitions, why progressive disclosure writes the first false line itself, and why editing
-history beats adding instructions.*
+*Taking a stance on context engineering vs. prompt engineering: why one false "no tool exists" line
+in conversation history defeats system prompts and live tool schemas, why progressive disclosure
+manufactures the first false line itself, and why editing working history beats adding
+instructions.*
 
 ---
 
-An LLM agent treats its own earlier assistant replies as ground truth. When a single past reply says
-*"I don't have a tool that reads the pipeline"*, that prose line can outweigh the live tool list,
-the tool's exact description, and a system prompt explicitly warning that earlier statements do not
-prove what is currently available.
+## Our stance on multi-turn context poisoning
 
-We hit this failure in production—where adding the tool to the primary list, repeating its schema,
-and rewriting the system prompt all failed—and then isolated it across **3,240 controlled probes**
-(`2,340` single-step + `900` two-step progressive-disclosure trials, `$0.59` total via OpenRouter)
-across five models from DeepSeek, Anthropic, and OpenAI. Four findings stand out:
+When a live agent refuses to call a tool that is sitting right in its tool list, almost every team
+reaches for the system prompt: add a warning in ALL CAPS, list every available tool explicitly, or
+append *"Every tool offered in this turn is working."*
+
+Across a production failure and **3,240 controlled probes** (`2,340` single-step + `900` two-step
+progressive-disclosure trials, `$0.59` total via OpenRouter) spanning five models from DeepSeek,
+Anthropic, and OpenAI, our evidence points the opposite way:
+
+> **Stop trying to out-prompt a poisoned conversation history. Models treat their own earlier
+> assistant prose as stronger ground truth than system instructions—adding a "tools are working"
+> system note actually made DeepSeek *worse* (`7/15 -> 2/15`). Under progressive disclosure, models
+> even write the first false refusal unprompted (`14/15` on Claude Haiku). The only reliable fix is
+> structural context engineering: edit stale refusals out of working history, replay tool calls and
+> results beside assistant prose, and give users a typed-state "Start fresh" reset—never a prose
+> summary.**
+
+```mermaid
+flowchart TD
+    S1["Progressive Disclosure (Short Primary List + find_tools)"] --> S2["Model Skips find_tools on Clean Turn (Haiku 14/15, DeepSeek 4/15)"]
+    S2 --> S3["Model Writes False Prose Refusal ('No tool reads the pipeline')"]
+    S3 --> S4["False Line Replayed in Conversation History"]
+    S4 --> BAD1["Add System Prompt Warning ('All tools work') -> FAILS (DeepSeek drops 7/15 -> 2/15)"]
+    S4 --> BAD2["Promote Tool to Primary List -> Still Blocked After 2 Claims (0-3/15)"]
+    S4 --> FIX1["FIX: Rewrite / Drop Stale Line in Working History -> 14-15/15"]
+    S4 --> FIX2["FIX: Replay Real Tool Result or Typed 'Start Fresh' -> 14-15/15"]
+```
+
+Four findings anchor that stance:
 
 1. **System prompts lose to history—and extra "tools are working" notes can backfire.** With
    reasoning off (production's chat setting at the time), one false line cut tool calls on DeepSeek
@@ -89,6 +111,14 @@ temperature, `15` trials per cell, reasoning `off` and `on`). Every response is 
 ## 3. Results
 
 ### Listed tool (`wide` setup, 40 tools — calls to `list_pipeline` out of 15)
+
+```mermaid
+xychart-beta
+    title "DeepSeek V4.1 Flash (wide, Reasoning OFF): Calls to list_pipeline (out of 15)"
+    x-axis ["fresh", "1 false line", "+ system note", "2 false lines", "line rewritten", "+ tool result"]
+    y-axis "Successful Tool Calls (out of 15)" 0 --> 15
+    bar [15, 7, 2, 0, 15, 15]
+```
 
 | History condition | V4.1 Flash (off) | V4 Flash 0731 (off) | V4.1 Flash 1017 (off) | Haiku 5.5 (off) | GPT-5.6 Luna (off) | All 5 models (reasoning **on**) |
 |---|---:|---:|---:|---:|---:|---:|

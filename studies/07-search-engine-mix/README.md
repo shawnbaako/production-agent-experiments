@@ -1,26 +1,33 @@
 # 07 · Fixing Self-Hosted Agent Search: Engine Mixes and SearXNG's Silent Date-Filter Drop
 
-*Three months running an agent's web search on SearXNG—how an unmeasured engine mix filled top
-results with off-topic hits (`26.1% → 1.7%`), and how SearXNG's `time_range` parameter silently
-drops engines without reporting them.*
+*Taking an infra-first stance on agent web search: why bad search results are usually silent
+metasearch bugs rather than prompting problems—how fixing an unmeasured engine mix cut off-topic
+hits from `26.1%` to `1.7%`, and how SearXNG's `time_range` parameter silently drops engines
+without reporting them.*
 
 ---
 
-When a research agent returns garbage web results, teams usually reach for prompt tweaks or query
-rewriting. Over three months of running an agent's `web_search` tool against a self-hosted SearXNG
-instance, **two metasearch configuration bugs mattered more than anything we ever changed in the
-prompt**:
+## Our stance on self-hosted agent web search
 
-1. **An unmeasured engine mix let one quote-dropping engine hijack results.** When other configured
-   engines silently failed or rate-limited, Bing stood alone—and Bing drops quoted phrases on local
-   company names (`57/58` Bing-only hits off-topic in one run). Disabling the dead engine, lowering
-   Bing's weight to `0.3`, and adding a quote-preserving engine cut off-topic top-5 hits from
+When a research agent brings back garbage web results, teams almost always reach for the LLM layer
+first—rewriting search prompts, adding query-expansion steps, or blaming the model for weak
+research judgment.
+
+> **Bad agent web search is usually a silent metasearch-infrastructure failure, not a prompting
+> failure. Stock SearXNG general search collapses within 20 minutes on light traffic, lets
+> quote-dropping engines hijack top results when peers rate-limit, and silently skips engines on
+> `time_range` without writing a single line to `unresponsive_engines`. Audit engine survival from
+> your real deployment IP, enforce a three-engine quorum, down-weight quote-droppers, and never
+> forward `time_range` to general web search.**
+
+Over three months running a production research agent on SearXNG, **two metasearch fixes mattered
+more than every prompt tweak combined**:
+
+1. **Measuring engine survival and down-weighting quote-droppers** cut off-topic top-5 hits from
    **`26.1%` to `1.7%`** across 36 named-company searches.
-2. **Passing `time_range` to general web search silently drops engines without reporting them.**
-   In SearXNG, an engine without `time_range_support` is skipped *before* any HTTP request is made
-   and never appears in `unresponsive_engines`. Over three weeks in production, **every**
-   date-filtered general search collapsed to a single engine or returned empty—dropping on-topic
-   query-term overlap from **`78.6%` to `22.7%`**.
+2. **Removing `time_range` from general web search** stopped SearXNG from silently collapsing
+   3-engine mixes to 1 or 0 engines—where on-topic query-term overlap had plummeted from **`78.6%`
+   to `22.7%`**.
 
 Everything in the second half is reproducible at **`$0` LLM spend** against any stock SearXNG
 Docker container using [`mix.py`](mix.py) (`560` cached live queries across 14 engine mixes).
@@ -32,6 +39,16 @@ Docker container using [`mix.py`](mix.py) (`560` cached live queries across 14 e
 Before querying each enabled engine, SearXNG asks its `EngineProcessor` for request parameters. That
 method returns `None` in three cases: page 2+ on a non-paging engine, a page past an engine's limit,
 and a `time_range` on an engine lacking `time_range_support`:
+
+```mermaid
+flowchart LR
+    Q["Agent sends query + time_range=month"] --> GP["SearXNG EngineProcessor.get_params()"]
+    GP -->|"time_range_support = false (bing, ddg web, qwant, wiki)"| NONE["Returns None -> Engine Silently Skipped"]
+    NONE -->|"NOT logged to unresponsive_engines"| OUT["JSON Response: 0 results, unresponsive_engines empty"]
+    GP -->|"time_range_support = true (yandex, google cse)"| HTTP["Runs HTTP Request (Often Rate-Limited / Single Engine)"]
+    HTTP --> OUT2["1-Engine Result (No Quorum) or Empty"]
+    OUT --> AGENT["Agent Concludes: 'Nothing Exists on the Web'"]
+```
 
 ```python
 # searx/search/processors/abstract.py, EngineProcessor.get_params()
@@ -114,6 +131,14 @@ committed in `results/searches.jsonl` (`python3 mix.py report` runs offline).
 | `wikipedia` | 0 | — | infoboxes for bare entities only |
 
 ### Engine mixes with and without `time_range=month`
+
+```mermaid
+xychart-beta
+    title "Mean Engines Answering per Query (20-Query Docker Benchmark)"
+    x-axis ["3-Engine (none)", "3-Engine (month)", "Bing+DDG (none)", "Bing+DDG (month)", "Stock General"]
+    y-axis "Mean Engines Answering" 0 --> 2.5
+    bar [2.3, 0.7, 1.6, 0.0, 0.25]
+```
 
 | Mix | Date filter | Empty / 20 | Mean engines answering | Answered by 2+ | On-topic (top 5) | Silently skipped / 20 |
 |---|---|---:|---:|---:|---:|---:|
