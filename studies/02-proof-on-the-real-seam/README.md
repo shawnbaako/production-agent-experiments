@@ -265,49 +265,64 @@ live check.
 
 ---
 
-## 5. Ten weeks later: outcomes across three codebases
+## 5. Ten weeks later: outcomes across all three codebases
 
 The sharpest skeptic question about our initial November numbers was durability: Period C in codebase
-2 was only 11 days long, and both codebases were legacy conversions. Six weeks later (15 November –
-29 December 2026), we audited our active repositories and Claude Code logs across **10 weeks
-post-cutover in codebase 1** and **32 days of greenfield development from commit #2 in codebase 3**.
+2 was only 11 days long, and both brownfield codebases were recent conversions. Six weeks later
+(15 November – 29 December 2026), we audited **all three active repositories**—covering **10 weeks
+post-cutover in codebase 1**, **8 weeks post-cutover in codebase 2** (`2,103` commits), and **32 days
+of greenfield development from commit #2 in codebase 3** (`1,962` non-merge commits).
 
 ### What held up
 
-| Metric | Codebase 1 (before → wks 1–3 → wks 4–10) | Codebase 2 (before → Period C) | Codebase 3 (greenfield, days 1–32) |
+| Metric | Codebase 1 (before → wks 1–3 → wks 4–10) | Codebase 2 (before → Period C → wks 3–8) | Codebase 3 (greenfield, days 1–32) |
 |---|---|---|---|
-| Commits touching test files | 71% → <1% → **0.0% (0/286)** | >50% → **9%** (12.1% W46) | **0.1% (1/1,962)**\* |
-| Commits recording proof evidence | — | — | **67.7% (1,329/1,962)** (CB1 wks 4–10: **67.5%**, 193/286) |
+| Commits touching test files | 71% → <1% → **0.0% (0/286)** | >50% → 9% → **3.9% (81/2,103)**† | **0.1% (1/1,962)**\* |
+| Commits recording proof / evidence | 67.5% (193/286) in git | Posted on PR + commit status (`0/2,103` in `docs/evidence/`) | **67.7% (1,329/1,962)** in git |
 | Claude Code edits touching tests | — → — → **0.00% (0/381)** | 30.3% → **1.8%** | **0.00% (0/468)** |
 | Claude Code browser/MCP (`live_mcp`) / 1,000 | — → — → **185.2** | 13.7 → **144.1** | **145.4** |
 | Claude Code staging/DB CLI (`live_cmds`) / 1,000 | — → — → **127.7** | 74.0 → **67.8** | **283.6** |
 | Median PR size | 20 files, 1,600 lines → **13.5 files, 727 lines** | — | — |
 | Input tokens per commit (pooled) | — | 12.9M → **8.9M** (−31%) | — |
-| GitHub Actions workflows | 2 (static + health; local gate ~1m vs 48–55m hosted) | Replaced unmaintained red CI with local gate | **0** |
+| Hosted CI workflows | 2 (static + health; local gate ~1m vs 48–55m hosted) | `ci.yml` & `nightly.yml` deleted; independent proof runner (`work-order-proof.yml`) | **0** |
 
 \* Codebase 1's `preflight.py` mechanically rejects test files (`0/286` commits). Codebase 3 relied on
 `AGENTS.md` prose alone; `1/1,962` commits added a single 5-test mocked-`fetch` file for an isolated
 provider-fallback/privacy-header client.
+† In codebase 2's 6-week follow-up (`81/2,103` commits touching `tests/`), sampling the 12 most
+recent commits shows net **deletion** (`+107 / −2,260` lines) as legacy suites were removed alongside
+retired subsystems.
 
-In codebase 1, the shift showed up directly in change-evidence records (77 before vs. 75 after):
+### How the verification architecture matured across all three repos
+
+1. **Independent, read-only proof execution (codebase 2).** Over the six-week follow-up, codebase 2
+   retired its broken `ci.yml` and `nightly.yml` workflows and built an independent **Work Order
+   Proof** runner dispatched automatically after merge and staging deploy. The proving agent has
+   read-only repo access and holds no secrets—credentialed staging calls go through a root-owned
+   broker, acceptance checks arrive as a data file rather than prompt text, outputs are scanned for
+   secret leaks, and the proof posts directly to the **PR** with a commit status cryptographically
+   bound to PR head SHA, deployed staging SHA, dispatch nonce, and acceptance-check digest. For
+   production incidents, a pre-fix **replay mode** passes *only* when the reported bug reproduces on
+   staging before the fix merges.
+2. **Frictionless large-scale deletion (codebases 1 and 2).** Without hundreds of thousands of test
+   lines pinning internal seams, both brownfield codebases executed aggressive retirements in late
+   December: codebase 1 deleted **−27.8k lines of source in two days** (web console, server-side
+   search/browser containers, calendar sync, tax suite) guarded by one structural boundary check;
+   codebase 2 stripped its legacy internal agent runtime, Google stack, Postmark, drip engine,
+   scrapers, and marketing CMS across four refactor waves in 48 hours.
+3. **Lower cost per landed commit & local staging.** Live verification makes individual sessions
+   longer (in codebase 2 on Claude Code alone, input tokens/session rose `9.6M → 12.6M` and tool
+   calls/session `46.9 → 69.2`), because driving browsers, inspecting screenshots, and querying
+   databases costs tokens. Because test churn disappeared, however, **input tokens per merged commit
+   fell by ~31%** (`12.9M → 8.9M`; Period B's fake-adapter tests plus multi-agent review loops had
+   peaked at `20.7M/commit`). Codebase 2 also retired its remote cloud staging stack in late December
+   in favour of a local Docker Compose + tunnel host—putting staging right beside the agents just
+   like the local gate.
+
+In codebase 1, the shift also showed up directly in change-evidence records (77 before vs. 75 after):
 mentions of a restored production copy rose from `25 → 61`, production models `3 → 45`, real outside
 services `10 → 23`, explicit `"still unproved"` sections `20 → 66`, while test-pass counts offered as
 proof fell `28 → 4`.
-
-### Two compounding dividends
-
-1. **Frictionless large-scale deletion.** In codebase 1, without a 320k-line suite pinning internal
-   seams, retiring its web portal, server-side search/browser containers, calendar sync, and tax suite
-   deleted **−27.8k lines of source in two days** (Dec 28–29) with zero test-rewriting drag, guarded
-   by a single `headless-boundary` structural check in `preflight.py`.
-2. **Lower cost per landed commit.** Live verification makes individual sessions longer (in codebase
-   2 on Claude Code alone, input tokens/session rose `9.6M → 12.6M` and tool calls/session
-   `46.9 → 69.2`), because driving browsers, inspecting screenshots, and querying databases costs
-   tokens. Because test churn disappeared, however, **input tokens per merged commit fell by ~31%**
-   (`12.9M → 8.9M`; Period B's fake-adapter tests plus multi-agent review loops had peaked at
-   `20.7M/commit`). Meanwhile, codebase 2 retired its remote cloud staging stack in late December in
-   favour of a local Docker Compose + tunnel host—putting staging right beside the agents just like
-   the local gate.
 
 ### Real bugs caught *only* on the real seam
 
@@ -337,20 +352,26 @@ proof fell `28 → 4`.
 Running without agent-written tests for 6–10 weeks didn't eliminate engineering tax—it moved it. Three
 concrete failure modes emerged that any team adopting this model should design around from day one:
 
-### 1. Evidence bloat replaces test-suite bloat
+### 1. Evidence bloat replaces test-suite bloat (when committed to git)
 Committing raw proof artifacts directly into git recreated the exact repo-bloat problem we deleted
-the test suite to escape:
-- In **codebase 1** (10 weeks in), `docs/evidence/` grew to **3,007 tracked files (200 MB)**—**56.9%**
-  of all 5,289 tracked files (`879` PNGs, `1,017` JSONs).
+the test suite to escape—and comparing all three codebases shows the cause directly:
+- In **codebase 1** (10 weeks in), `docs/evidence/` grew to **3,007 tracked files (190 MB)**—**56.9%**
+  of all 5,289 tracked files (`879` PNGs, `1,017` JSONs; actual `.md` reports were only `3.8 MB`).
 - In **codebase 3** (just 32 days in), `docs/evidence/` exploded to **10,042 tracked files
-  (639 MB)**—**80.5%** of all 12,478 tracked files (`3,901` PNG/JPG screenshots, `3,801` `.txt`
-  dumps, `999` JSONs, and **`613` one-off `.mjs` proof scripts**), outnumbering the `1,752` actual
-  source files nearly 6 to 1.
+  (614 MB)**—**80.5%** of all 12,478 tracked files (`3,901` PNG/JPG screenshots = `448 MB`, `3,801`
+  `.txt` dumps, `999` JSONs, and **`613` one-off `.mjs` proof scripts**), outnumbering the `1,752`
+  source files nearly 6 to 1 while actual `.md` reports were only `4.1 MB` (`0.7%`). With 44 active
+  worktrees on disk, each new worktree materialized ~600 MB of evidence files.
+- In **codebase 2**, by contrast, posting proof evidence on PRs + commit statuses kept
+  evidence/proof files in git to **67 files (1.4 MB, 0.6% of the repo)**—though binary assets inside
+  `docs/plans/` still crept up to `112.7 MB` (`1,724` files), prompting an explicit *"Writing budget"*
+  rule in `AGENTS.md` (*"Writing is not progress"*).
 
-**Fix:** Commit only the concise text Proof Report (and release manifest) to git. Push binary
-screenshots and raw HTTP/DB traces to object storage keyed by commit SHA, and factor repeated staging
-flows into shared proof libraries (`proofs/lib/`) instead of accumulating hundreds of throwaway
-scripts.
+**Fix:** Post proof evidence on the PR or commit only a concise text Proof Report (`PROOF.md` and
+small structured manifests `<= 100 KB`) to git, enforced mechanically by hooks and pre-merge checks
+(blocking `.png`, `.jpg`, `.mp4`, `.pdf`, raw `.txt` dumps, proof scripts, and files `> 100 KB`
+under `docs/evidence/`). Keep binary screenshots and raw traces in object storage keyed by commit
+SHA, and factor repeated flows into shared proof libraries instead of accumulating throwaway scripts.
 
 ### 2. Cold-path SQL, background workers, and schema inventories slip past ad-hoc live drives
 Live journeys excel at interactive flows, permissions, and model/host behaviour, but cold paths
