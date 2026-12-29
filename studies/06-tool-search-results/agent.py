@@ -49,7 +49,8 @@ sys.path.insert(0, str(HERE))
 import catalogue as C  # noqa: E402
 
 RESULTS = HERE / "results"
-CONDITIONS = ("names", "schemas", "plain", "paged")
+CONDITIONS = ("names", "schemas", "plain", "paged", "two_step", "soft_miss")
+DEFAULT_CONDITIONS = ("names", "schemas", "plain", "paged")
 PAGE = 5
 MAX_STEPS = 16
 
@@ -68,6 +69,9 @@ FIND_TOOLS = {"name": "find_tools", "description": "Search the firm's tool catal
 RUN_TOOL = {"name": "run_tool", "description": "Run a tool from the catalogue by its name.",
             "input_schema": {"type": "object", "properties": {
                 "name": {"type": "string"}, "arguments": {"type": "object"}}, "required": ["name", "arguments"]}}
+GET_TOOL_SCHEMA = {"name": "get_tool_schema",
+                   "description": "Fetch the full input schema for a tool found with find_tools, by its exact name.",
+                   "input_schema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}
 
 
 def wire(tool: dict) -> dict:
@@ -76,6 +80,10 @@ def wire(tool: dict) -> dict:
 
 
 TOOL_LIST = [wire(C.TOOLS[n]) for n in C.PRIMARY] + [wire(FIND_TOOLS), wire(RUN_TOOL)]
+
+
+def tools_for(cond: str) -> list[dict]:
+    return TOOL_LIST + [wire(GET_TOOL_SCHEMA)] if cond == "two_step" else TOOL_LIST
 
 # ── search ───────────────────────────────────────────────────────────────
 
@@ -139,16 +147,24 @@ def find_tools(cond: str, query: str, offset: int = 0) -> dict:
     ranked = rank(query)
     offset = max(0, int(offset or 0))
     page = ranked[offset:offset + PAGE]
-    entry = ((lambda n: {"name": n, "description": C.TOOLS[n]["description"]}) if cond == "names" else
+    entry = ((lambda n: {"name": n, "description": C.TOOLS[n]["description"]}) if cond in ("names", "two_step") else
              (lambda n: {"name": n, "description": C.TOOLS[n]["description"],
                          "input_schema": C.TOOLS[n]["input_schema"]}))
     out: dict = {"query": query, "results": [entry(n) for n, _ in page]}
+    if cond == "two_step":
+        out["note"] = "Call get_tool_schema(name) to inspect a tool's arguments before run_tool. No further page."
     if cond == "plain":
         q = query.strip()
         if NAME_LIKE.match(q) and q not in C.TOOLS:
             out["named"] = f"No tool is named {q}."
         out["note"] = ("These are the closest tools; there is no further page. If none of them does what you "
                        "need, no tool here does it.")
+    if cond == "soft_miss":
+        q = query.strip()
+        if NAME_LIKE.match(q) and q not in C.TOOLS:
+            out["named"] = f"No tool is named {q}."
+        out["note"] = (f"Closest matches for '{q}' (no further page). If none fits, try one differently worded "
+                       "query; if nothing still matches, no tool here does it.")
     if cond == "paged" and offset + PAGE < len(ranked):
         out["more"] = f"Less close matches follow with the same query and offset={offset + PAGE}."
     return out
@@ -239,6 +255,13 @@ def dispatch(cond: str, name: str, raw: str, state: dict) -> tuple[dict, dict]:
         res = find_tools(cond, str(args.get("query", "")), args.get("offset") or 0)
         return res, {"tool": "find_tools", "query": str(args.get("query", "")), "offset": args.get("offset") or 0,
                      "ok": True, "hits": [r["name"] for r in res["results"]]}
+    if name == "get_tool_schema" and cond == "two_step":
+        target = str(args.get("name", ""))
+        if target not in C.TOOLS:
+            return {"error": f"No tool is named {target}."}, {"tool": name, "target": target, "args": args, "ok": False}
+        t = C.TOOLS[target]
+        return {"name": target, "description": t["description"], "input_schema": t["input_schema"]}, {
+            "tool": name, "target": target, "args": args, "ok": True}
     if name == "run_tool":
         target, targs = str(args.get("name", "")), args.get("arguments", {})
     else:  # a primary tool, or a catalogue tool called by name without run_tool
@@ -254,8 +277,8 @@ def dispatch(cond: str, name: str, raw: str, state: dict) -> tuple[dict, dict]:
 
 # ── model calls ──────────────────────────────────────────────────────────
 
-def req_hash(messages: list[dict]) -> str:
-    return hashlib.sha256(json.dumps([SYSTEM, TOOL_LIST, messages], sort_keys=True).encode()).hexdigest()[:16]
+def req_hash(messages: list[dict], cond: str = "schemas") -> str:
+    return hashlib.sha256(json.dumps([SYSTEM, tools_for(cond), messages], sort_keys=True).encode()).hexdigest()[:16]
 
 
 class Cache:
@@ -286,8 +309,8 @@ class Spend:
             self.spent += x
 
 
-def call(args, key: str, messages: list[dict]) -> dict | None:
-    body = {"model": args.model, "messages": messages, "tools": TOOL_LIST, "tool_choice": "auto",
+def call(args, key: str, messages: list[dict], cond: str = "schemas") -> dict | None:
+    body = {"model": args.model, "messages": messages, "tools": tools_for(cond), "tool_choice": "auto",
             "max_tokens": 8192, "usage": {"include": True},
             "provider": {"quantizations": ["fp8", "fp16", "bf16", "fp32", "unknown"], "require_parameters": True}}
     req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions", data=json.dumps(body).encode(),
@@ -319,7 +342,7 @@ def run_one(cond: str, task: dict, rep: int, cache: Cache, net=None) -> dict:
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": task["request"]}]
     calls, state, steps, final, status, mismatched = [], {}, [], None, "done", 0
     for step in range(MAX_STEPS):
-        h = req_hash(messages[2:])
+        h = req_hash(messages[2:], cond)
         row = cache.rows.get((cond, task["id"], rep, step))
         if row is not None and row["req"] != h:
             mismatched += 1
@@ -331,7 +354,7 @@ def run_one(cond: str, task: dict, rep: int, cache: Cache, net=None) -> dict:
             if spend.spent >= args.max_cost:
                 status = "cap"
                 break
-            got = call(args, key, messages)
+            got = call(args, key, messages, cond)
             if got is None:
                 status = "failed"
                 break
@@ -364,7 +387,7 @@ def run(args) -> int:
         raise SystemExit("OPENROUTER_API_KEY is not set")
     RESULTS.mkdir(exist_ok=True)
     cache, spend = Cache(args.label), Spend(args.max_cost)
-    conds = args.conditions.split(",") if args.conditions else CONDITIONS
+    conds = args.conditions.split(",") if args.conditions else DEFAULT_CONDITIONS
     tasks = [t for t in C.TASKS if not args.tasks or t["id"] in args.tasks.split(",")]
     jobs = [(c, t, r) for r in range(args.reps) for c in conds for t in tasks]
     print(f"{args.label}: {len(jobs)} runs, ${spend.spent:.4f} spent so far (cap ${args.max_cost})")
