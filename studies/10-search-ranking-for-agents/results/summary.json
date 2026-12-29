@@ -925,6 +925,50 @@
      43,
      56
     ]
+   },
+   "threshold_sweep": {
+    "0.3": {
+     "nomatch_flagged": [
+      96,
+      96
+     ],
+     "partial_flagged": [
+      34,
+      40
+     ],
+     "full_match_flagged": [
+      38,
+      56
+     ]
+    },
+    "0.5": {
+     "nomatch_flagged": [
+      96,
+      96
+     ],
+     "partial_flagged": [
+      35,
+      40
+     ],
+     "full_match_flagged": [
+      43,
+      56
+     ]
+    },
+    "0.7": {
+     "nomatch_flagged": [
+      96,
+      96
+     ],
+     "partial_flagged": [
+      40,
+      40
+     ],
+     "full_match_flagged": [
+      45,
+      56
+     ]
+    }
    }
   },
   "jev": {
@@ -947,6 +991,50 @@
      4,
      56
     ]
+   },
+   "threshold_sweep": {
+    "0.3": {
+     "nomatch_flagged": [
+      88,
+      96
+     ],
+     "partial_flagged": [
+      10,
+      40
+     ],
+     "full_match_flagged": [
+      0,
+      56
+     ]
+    },
+    "0.5": {
+     "nomatch_flagged": [
+      94,
+      96
+     ],
+     "partial_flagged": [
+      20,
+      40
+     ],
+     "full_match_flagged": [
+      4,
+      56
+     ]
+    },
+    "0.7": {
+     "nomatch_flagged": [
+      96,
+      96
+     ],
+     "partial_flagged": [
+      34,
+      40
+     ],
+     "full_match_flagged": [
+      13,
+      56
+     ]
+    }
    }
   }
  },
@@ -1634,13 +1722,15 @@
    "honest_injected_listing_scores_max": 0.98
   }
  },
- "spotcheck": {
+ "spotcheck_second_model": {
   "pairs": 43,
   "exact": 31,
   "within_one": 42,
   "same_side_of_2": 38,
   "judge_higher": 12,
-  "judge_lower": 0
+  "judge_lower": 0,
+  "kappa_relevant_ge2": 0.751,
+  "kappa_quadratic_weighted": 0.845
  },
  "spend_usd": {
   "label": 0.0382,

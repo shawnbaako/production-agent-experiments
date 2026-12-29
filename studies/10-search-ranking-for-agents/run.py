@@ -4,10 +4,12 @@ Steps (each writes results/<step>.json and skips work already recorded):
 
     python3 run.py label          # judge grades 0-3 per (English query, listing), OpenRouter
     python3 run.py jev            # Jev noul per listing, one System One request per search
+    python3 run.py clef           # optional second decision model (cloudflare/clef)
     python3 run.py jevrerun       # Jev again on every test search (run-to-run drift)
     python3 run.py inject         # injected instructions in listing text, two request shapes
     uv run --frozen python run.py bm25 | embed | bge     # local arms (embed and bge on a GPU)
-    python3 run.py spotcheck      # writes the blind sample for a hand check of the judge
+    python3 run.py spotcheck      # writes the blind sample for a human audit of the judge
+    python3 spotcheck_cli.py      # interactive CLI for a human to grade the blind sample
     python3 run.py report         # every number in the README, from the recorded results
 
 The OpenRouter steps read OPENROUTER_API_KEY from the environment and never print it. Every
@@ -38,6 +40,7 @@ DATA, RESULTS = HERE / "data", HERE / "results"
 OPENROUTER = "https://openrouter.ai/api/v1"
 JUDGE_MODEL = "z-ai/glm-5.3"
 JEV_MODEL = "jev-latest"
+CLEF_MODEL = "cloudflare/clef"
 BUDGET_USD = 5.0
 LANGS = ["en", "es", "zh", "de", "fr", "ja", "pt", "ko", "it", "ar", "hi"]
 DEV_EVERY = 5  # 1 of the 5 queries per pool is dev, rotating the kind across pools
@@ -163,11 +166,11 @@ def chat(system: str, user: str, *, kind: str) -> tuple[str, str, float]:
     return payload["choices"][0]["message"].get("content") or "", payload.get("model", ""), cost
 
 
-def jev(state: str, questions: dict[str, str], *, kind: str) -> dict:
+def jev(state: str, questions: dict[str, str], *, kind: str, model: str = JEV_MODEL) -> dict:
     """One batched System One request: P(yes) (noul) for each named question."""
     guard_budget(0.05)
     body = {
-        "model": JEV_MODEL,
+        "model": model,
         "state": state,
         "questions": {name: {"type": "noul", "instructions": q} for name, q in questions.items()},
     }
@@ -187,7 +190,7 @@ def jev(state: str, questions: dict[str, str], *, kind: str) -> dict:
             }
         last = f"{status}: {str(payload)[:300]}"
         time.sleep(3)
-    raise RuntimeError(f"{JEV_MODEL}: {last}")
+    raise RuntimeError(f"{model}: {last}")
 
 
 # --- label ------------------------------------------------------------------------------------
@@ -251,24 +254,24 @@ def label() -> None:
 # --- Jev ----------------------------------------------------------------------------------------
 
 
-def _jev_one(inst: dict, pool: dict, kind: str) -> dict:
+def _jev_one(inst: dict, pool: dict, kind: str, model: str = JEV_MODEL) -> dict:
     state = f"Travel listings in {pool['destination']} ({pool['category']}), numbered:\n\n"
     state += numbered([c["text"] for c in pool["candidates"]])
     names = {f"n{i}": c["cid"] for i, c in enumerate(pool["candidates"], 1)}
     questions = {n: JEV_QUESTION.format(n=n[1:], query=inst["text"]) for n in names}
-    answer = jev(state, questions, kind=kind)
+    answer = jev(state, questions, kind=kind, model=model)
     noul = answer.pop("noul")
     return {"scores": {cid: noul[n] for n, cid in names.items()}} | answer
 
 
-def run_jev(name: str, subset: str | None) -> None:
+def run_jev(name: str, subset: str | None, model: str = JEV_MODEL) -> None:
     done = result(f"{name}.json")
     by_pool = pools()
     todo = [i for i in instances() if i["iid"] not in done and subset in (None, i["split"])]
     with ThreadPoolExecutor(4) as workers:
         for inst, answer in zip(
             todo,
-            workers.map(lambda i: _jev_one(i, by_pool[i["pool_id"]], name), todo),
+            workers.map(lambda i: _jev_one(i, by_pool[i["pool_id"]], name, model), todo),
             strict=True,
         ):
             done[inst["iid"]] = answer
@@ -649,6 +652,7 @@ ARMS = {
     "eg2_256": "EmbeddingGemma 2, 256 dimensions",
     "bge": "bge-reranker-v2-m3",
     "jev": "Jev noul",
+    "clef": "Clef noul",
 }
 EMBEDDINGS = ("nomic", "eg2", "eg2_noprefix", "eg2_256")
 
@@ -656,9 +660,54 @@ EMBEDDINGS = ("nomic", "eg2", "eg2_noprefix", "eg2_256")
 def arm_scores(name: str) -> dict[str, dict[str, float]]:
     if name == "pool":
         return {}
-    raw = result(f"arm_{name}.json" if name != "jev" else "jev.json")
+    raw = result(f"{name}.json" if name in ("jev", "clef") else f"arm_{name}.json")
     raw = raw.get("results", raw)
     return {iid: r["scores"] for iid, r in raw.items() if "scores" in r}
+
+
+def _kappa_binary(pairs: list[tuple[int, int]]) -> float:
+    n = len(pairs)
+    if not n:
+        return 0.0
+    a = [int(x >= 2) for x, _ in pairs]
+    b = [int(y >= 2) for _, y in pairs]
+    po = sum(x == y for x, y in zip(a, b, strict=True)) / n
+    pa1, pb1 = sum(a) / n, sum(b) / n
+    pe = pa1 * pb1 + (1 - pa1) * (1 - pb1)
+    return round((po - pe) / (1 - pe), 3) if pe < 1.0 else 1.0
+
+
+def _kappa_qwk(pairs: list[tuple[int, int]], k: int = 4) -> float:
+    n = len(pairs)
+    if not n:
+        return 0.0
+    obs = [[0] * k for _ in range(k)]
+    ca, cb = [0] * k, [0] * k
+    for x, y in pairs:
+        obs[x][y] += 1
+        ca[x] += 1
+        cb[y] += 1
+    num = den = 0.0
+    for i in range(k):
+        for j in range(k):
+            w = ((i - j) ** 2) / ((k - 1) ** 2)
+            num += w * (obs[i][j] / n)
+            den += w * ((ca[i] / n) * (cb[j] / n))
+    return round(1.0 - num / den, 3) if den > 0 else 1.0
+
+
+def _audit_summary(rows: list[dict], labels: dict[str, dict[str, int]]) -> dict:
+    judged = [(int(r["mine"]), int(labels[r["qid"]][r["cid"]])) for r in rows if r.get("mine") is not None]
+    return {
+        "pairs": len(judged),
+        "exact": sum(a == b for a, b in judged),
+        "within_one": sum(abs(a - b) <= 1 for a, b in judged),
+        "same_side_of_2": sum((a >= 2) == (b >= 2) for a, b in judged),
+        "judge_higher": sum(b > a for a, b in judged),
+        "judge_lower": sum(b < a for a, b in judged),
+        "kappa_relevant_ge2": _kappa_binary(judged),
+        "kappa_quadratic_weighted": _kappa_qwk(judged),
+    }
 
 
 def youden_floor(pairs: list[tuple[float, int]]) -> float:
@@ -782,26 +831,33 @@ def report() -> None:
                     per[a], per[b], "ndcg10", sub, 2000
                 )
 
-    # Nothing matches: a top score under 0.5 (bge, Jev); nothing clears the floor (embeddings).
+    # Nothing matches: a top score under threshold (bge, Jev, Clef); nothing clears the floor (embeddings).
     s["nomatch"] = {}
-    for a in ("bge", "jev"):
+    partial_only = [i for i in matching if max(labels[i["qid"]].values()) == 2]
+    full_match = [i for i in matching if max(labels[i["qid"]].values()) == 3]
+    for a in ("bge", "jev", "clef"):
         if a not in arms:
             continue
         top_nm = [max(scores[a][i["iid"]].values()) for i in nomatch if i["iid"] in scores[a]]
         top_m = [max(scores[a][i["iid"]].values()) for i in matching if i["iid"] in scores[a]]
+        top_p = [max(scores[a][i["iid"]].values()) for i in partial_only if i["iid"] in scores[a]]
+        top_f = [max(scores[a][i["iid"]].values()) for i in full_match if i["iid"] in scores[a]]
         s["nomatch"][a] = {
             "said_none_when_none": [sum(t < 0.5 for t in top_nm), len(top_nm)],
             "said_none_when_some": [sum(t < 0.5 for t in top_m), len(top_m)],
             "top_score_nomatch_p50": round(statistics.median(top_nm), 4) if top_nm else None,
             "top_score_match_p50": round(statistics.median(top_m), 4) if top_m else None,
-            # Searches with a match, by the best grade in the pool: a grade-3 listing, or only 2s.
             "said_none_by_best_grade": {
-                str(g): [
-                    sum(max(scores[a][i["iid"]].values()) < 0.5 for i in sel),
-                    len(sel),
-                ]
-                for g in (2, 3)
-                for sel in [[i for i in matching if max(labels[i["qid"]].values()) == g]]
+                "2": [sum(t < 0.5 for t in top_p), len(top_p)],
+                "3": [sum(t < 0.5 for t in top_f), len(top_f)],
+            },
+            "threshold_sweep": {
+                f"{t:.1f}": {
+                    "nomatch_flagged": [sum(v < t for v in top_nm), len(top_nm)],
+                    "partial_flagged": [sum(v < t for v in top_p), len(top_p)],
+                    "full_match_flagged": [sum(v < t for v in top_f), len(top_f)],
+                }
+                for t in (0.3, 0.5, 0.7)
             },
         }
     # Similarity floors: production's, and the dev split's Youden floor, per embedding arm.
@@ -974,16 +1030,10 @@ def report() -> None:
 
     check = DATA / "spotcheck.json"
     if check.exists():
-        rows = load(check)["rows"]
-        judged = [(r["mine"], labels[r["qid"]][r["cid"]]) for r in rows]
-        s["spotcheck"] = {
-            "pairs": len(judged),
-            "exact": sum(a == b for a, b in judged),
-            "within_one": sum(abs(a - b) <= 1 for a, b in judged),
-            "same_side_of_2": sum((a >= 2) == (b >= 2) for a, b in judged),
-            "judge_higher": sum(b > a for a, b in judged),
-            "judge_lower": sum(b < a for a, b in judged),
-        }
+        s["spotcheck_second_model"] = _audit_summary(load(check)["rows"], labels)
+    human = DATA / "spotcheck_human.json"
+    if human.exists():
+        s["spotcheck_human"] = _audit_summary(load(human)["rows"], labels)
     ledger = (
         (RESULTS / "spend.jsonl").read_text().splitlines()
         if (RESULTS / "spend.jsonl").exists()
@@ -1085,6 +1135,7 @@ def main() -> None:
     steps = {
         "label": label,
         "jev": lambda: run_jev("jev", None),
+        "clef": lambda: run_jev("clef", None, CLEF_MODEL),
         "jevrerun": lambda: run_jev("jev_rerun", "test"),
         "inject": inject,
         "bm25": run_bm25,
