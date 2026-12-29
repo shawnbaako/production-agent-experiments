@@ -16,14 +16,15 @@ constraints, fail-loud guards, and readbacks—not with test volume. And if you 
 tests, ban **all** new agent-authored tests unless a person explicitly owns the oracle: banning unit
 tests alone just pushes agents into churning out fake-adapter "integration" tests.
 
-We went through this transition in two production codebases and arrived at the same operating model:
+We went through this transition in two existing production codebases, then built a third production
+codebase from commit #2 under these rules—and tracked all three through a six-week follow-up:
 
-| | Codebase 1 | Codebase 2 |
-|---|---|---|
-| What it is | An assistant product: a chat agent and background agents working for people | A commerce system: businesses publish what they sell, outside AI assistants search and book it, Stripe takes payment |
-| Coding agents | pi (mostly OpenAI Codex models), Claude Code, Codex CLI | Claude Code, Codex, pi |
-| How the suite grew | 125 to 895 test files in eight weeks | 225k to 1.01M test lines in six months |
-| How the transition ran | Whole suite deleted and all new agent-written tests banned at once | Unit suites deleted first; ten days later all new tests banned and fakes explicitly named as mocks |
+| | Codebase 1 (brownfield) | Codebase 2 (brownfield) | Codebase 3 (greenfield) |
+|---|---|---|---|
+| What it is | An assistant product: a chat agent and background agents working for people | A commerce system: businesses publish what they sell, outside AI assistants search and book it, Stripe takes payment | A multi-tenant SaaS product (grants, fundraising, and books): MCP gateway, Workers, database, and web portal |
+| Coding agents | pi (mostly OpenAI Codex models), Claude Code, Codex CLI | Claude Code, Codex, pi | Claude Code, Codex |
+| How the suite grew | 125 to 895 test files in eight weeks | 225k to 1.01M test lines in six months | Never had a unit suite or GitHub CI; built from commit #2 under live-proof rules (`1,962` non-merge commits in 32 days) |
+| How the transition ran | Whole suite deleted and all new agent-written tests banned at once; 10 weeks post-cutover | Unit suites deleted first; ten days later all new tests banned and fakes named as mocks | Five merge-blocking structural checks + live staging & Claude/ChatGPT host proofs from day one |
 
 The difference in the last row is the main empirical finding of this study. In codebase 1, test work
 dropped to 0.5% of agent tool calls immediately. In codebase 2, deleting only the unit tests caused
@@ -366,6 +367,102 @@ input tokens per merged commit fell by roughly a third (12.9M → 8.9M; in Perio
 plus multi-agent review loops pushed cost to 20.7M/commit). Live eval model spend is a few dollars a
 month, and Stripe test mode and test inboxes are free.
 
+## Six weeks later: longitudinal follow-up and a greenfield third codebase (Nov 15 – Dec 29, 2026)
+
+The obvious objection to the initial November data was duration: codebase 2's Period C was only 11
+days long, and both codebases were legacy conversions. Six weeks later, we audited our active repos
+and Claude Code session logs from 15 November to 29 December 2026—covering **10 weeks post-cutover**
+in codebase 1 and **32 days of greenfield development from commit #2** in codebase 3.
+
+### 1. Test discipline held, and the refactor dividend compounded
+
+| Metric (Nov 15 – Dec 29, 2026) | Codebase 1 (weeks 4–10 post-cutover) | Codebase 3 (greenfield, days 1–32) |
+|---|---|---|
+| Non-merge commits (total commits) | 286 (406) | 1,962 (2,536) |
+| Commits touching test paths | **0 / 286 (0.0%)** | **1 / 1,962 (0.1%)**\* |
+| Commits recording proof / evidence | 193 / 286 (67.5%) | 1,329 / 1,962 (67.7%) |
+| GitHub Actions workflows | 2 (static + health) | **0** |
+| Claude Code edits touching tests | **0 / 381 (0.00%)** | **0 / 468 (0.00%)** |
+| Claude Code test runs / 1,000 tool calls | 0.4 | 0.1 |
+| Claude Code browser & MCP actions (`live_mcp`) / 1,000 | 185.2 | 145.4 |
+| Claude Code staging/DB/proof CLI (`live_cmds`) / 1,000 | 127.7 | 283.6 |
+
+\* Codebase 1 runs a mechanical file blocker (`preflight.py` fails on test files) and had zero test
+commits across 6 weeks. Codebase 3 relied on `AGENTS.md` prose alone; 1 of 1,962 commits introduced a
+single 5-test `node:test` file with a mocked `fetch` for an isolated provider-fallback/privacy-header
+client—precisely the kind of fault-injection client check an agent still reaches for unless gated.
+
+The biggest operational payoff in codebase 1 was **frictionless deletion**. Without a 320k-line test
+suite pinning internal abstractions, retiring its entire web console, server-side search/browser
+containers, calendar sync, and tax suite took two days (**−27.8k lines of source** on Dec 28–29)
+with zero test-rewriting drag, guarded by one structural boundary check in `preflight.py`. Codebase 2
+followed the same locality principle on its staging environment, retiring its remote cloud staging
+stack in late December in favour of a local Docker Compose + tunnel host close to the coding agents.
+
+### 2. What the model matured into: five mock-free structural gates + live host proofs
+
+Running greenfield from day one in codebase 3 clarified what *must* sit between the coding agent and
+`main`. Ad-hoc staging drives were not enough on their own; codebase 3 converged on **five
+merge-blocking structural checks** (all run locally or against staging/restored copies, with no unit
+tests, no mocks, and no GitHub CI):
+
+1. **Arithmetic pack:** exact-match budget, rate, cap, and date cases executed *through the real MCP
+   tools* against staging or a restored copy.
+2. **Cross-tenant isolation check** against real row-level security.
+3. **RLS + erasure-schema coverage:** fails before merge if any new table or column is missing from
+   the data-closure/erasure inventory.
+4. **Output-schema snapshot:** catches accidental breaking contract changes.
+5. **Cross-surface parity check:** verifies interactive tenant features stay aligned across MCP
+   tools, chat cards, and portal pages, and that tool schemas stay inside the portable host subset.
+
+On top of those five gates, codebase 3 standardised reusable staging-proof infrastructure—deterministic
+proof accounts, shared session helpers, and a persistent browser profile for driving **live Claude
+and ChatGPT hosts** before recording a release proof. Those live outside-assistant passes caught
+high-severity bugs no unit test would have found:
+
+- **Tax-receipt compliance risk:** a receipt rule emitted *"a bank record also suffices"* for $250+
+  monetary gifts while goods/services provided were still `unknown`.
+- **Misleading financial state:** summary endpoints reported `$0` instead of `incomplete/unknown`
+  when no bank statements were imported yet, and showed a connected payment provider as synced before
+  its initial sweep completed.
+- **Cross-host MCP divergence:** driving ChatGPT live over MCP revealed it loads no skills over MCP,
+  meaning tool descriptions and server instructions alone must carry disambiguation and prerequisites.
+- **Chat-surface contradictions:** search summaries emitted contradictory copy (`"next <date> · 0
+  deadlines"`), and eligibility screens asked nonprofit workspaces for commercial founder headcount.
+
+### 3. Three new failure modes discovered over six weeks
+
+Running without agent-written tests for 6–10 weeks also exposed **new failure modes** that were
+invisible in the first 11 days:
+
+1. **Evidence bloat replaces test-suite bloat.** Committing raw proof artifacts directly into git
+   recreated the exact repository-bloat problem we deleted the test suite to escape:
+   - In **codebase 1** (10 weeks in), `docs/evidence/` grew to **3,007 tracked files (200 MB)**—**56.9%**
+     of all 5,289 tracked files (including `879` PNG screenshots and `1,017` JSON dumps).
+   - In **codebase 3** (only 32 days in), `docs/evidence/` exploded to **10,042 tracked files
+     (639 MB)**—**80.5%** of all 12,478 tracked files (`3,901` PNG/JPG screenshots, `3,801` `.txt`
+     dumps, `999` JSONs, and **`613` one-off `.mjs` proof scripts**), outnumbering the `1,752`
+     actual source code files nearly 6 to 1.
+   - **Fix:** Keep only the concise text Proof Report and release manifest in git. Store binary
+     screenshots and raw traces in an artifact bucket keyed by commit SHA, and refactor repeated
+     proof flows into shared helpers instead of committing hundreds of throwaway scripts.
+2. **Cold-path SQL, background workers, and schema inventories still slip past ad-hoc live runs.**
+   Live staging proofs exercise the happy and interactive paths well, but cold paths bit both repos:
+   - In codebase 3, the daily closure worker failed silently every day at `"Erasure schema needs
+     review"` because `db/erasure/schema.txt` fell **10 tables behind** the database and the release
+     script never deployed the closure worker. That incident is what produced merge-blocking check #3
+     above and forced the release script to deploy the closure worker after every migration.
+   - Other December slips across codebases 1 and 3: a `text = uuid` SQL cast error in an
+     access-diagnostics tool, a date-arithmetic bug in an hourly licence check, an edge case in
+     single-use token reconciliation, a wrong table name in an ingress mail-sync path, and a
+     `LIKE '%@%'` placeholder-escaping bug in raw `psycopg` SQL.
+   - **Fix:** Pair live user-journey proofs with deterministic static/schema checks (type checkers,
+     SQL/schema validation, schema-inventory diffing, and the five structural gates above).
+3. **Prose bans still leak slightly without a mechanical gate.** Codebase 1's file-level check kept
+   test commits at `0/286`. Codebase 3's prose-only ban let one mocked unit-test file slip through
+   on a client-fallback module—tiny compared to earlier sprawl, but confirming that mechanical checks
+   remain necessary for hard boundaries.
+
 ## What we caused vs. what the models did
 
 We sorted each failure mode by one test: did it stop when we changed a rule, config, or architecture,
@@ -416,6 +513,12 @@ on a proof standard the agent cannot satisfy by editing its own assertions.
   locally; external or unattended agent code stays on isolated hosted runners.
 - **Measure tokens per landed change, not per session.** Live verification raises per-session tokens
   while lowering cost per merged commit.
+- **Do not commit raw binary proof artifacts into git.** In codebase 3, `docs/evidence/` hit 10,042
+  files (639 MB, 80.5% of the repo) in 32 days—screenshots, dumps, and 613 throwaway proof scripts.
+  Commit concise text proof reports and put binaries/traces in object storage keyed by commit SHA.
+- **Gate cold-path schemas and background workers mechanically.** Ad-hoc live journeys miss schema
+  inventory drift (like a 10-table erasure gap) and raw SQL/date bugs on diagnostic or cron paths.
+  Enforce those with deterministic merge-blocking checks, not by hoping a staging walk hits them.
 
 ## Where this doesn't apply
 
@@ -548,9 +651,13 @@ All codebase-2 scripts and aggregate data are in [`codebase-2/`](codebase-2/). R
 - Freire (Nubank), "Why We Killed Our End-to-End Test Suite", 2021.
   https://building.nu.com/why-we-killed-our-end-to-end-test-suite/
 
-**What this study adds.** Empirical measurements from coding agents' own session logs across two
-production codebases—stratified by harness so the shift isn't masked by tooling changes. Two findings
-missing from benchmark studies: a partial ban on unit tests pushes agents into fake-adapter
-"integration" tests at higher volume than before, and instruction-level anti-mocking fixes that hold
-on benchmarks fail over months of real work until every scaffolding skill and the definition of done
-agree on non-gameable proof.
+**What this study adds.** Empirical measurements from coding agents' own session logs across three
+production codebases—two brownfield conversions (one tracked 10 weeks post-cutover) and one
+greenfield codebase built from commit #2 under live-proof rules, stratified by harness so tooling
+shifts don't mask the effect. Three findings missing from benchmark studies: (1) a partial ban on
+unit tests pushes agents into fake-adapter "integration" tests at higher volume than before; (2)
+instruction-level anti-mocking fixes fail over months of real work until every scaffolding skill and
+the definition of done agree on non-gameable proof; and (3) over 6–10 weeks, the real new failure
+modes of the live-proof regime are **evidence bloat in git** (up to 80.5% of tracked files) and
+**cold-path SQL/schema drift**—solved by off-repo artifact storage plus deterministic, mock-free
+structural merge gates.
