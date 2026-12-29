@@ -16,10 +16,10 @@ decide any of it. Placement did: where the model sat and who acted on its answer
 - Every removed use was a fixed step the agent could not choose: a step before it ran, a check on what
   it wrote, a reading added to its tool results, or a review after it finished.
 
-Two parts are reproducible here: the set filter, in [study 01](../01-decision-model-set-filter/), and
-the routing experiment's synthetic cases, in [`routing/`](routing/). The checker that was removed is
-rebuilt, with the fix, in [study 04](../04-what-the-checker-sees/). The other numbers are aggregates from
-the production system.
+The routing experiment's synthetic cases are reproducible in [`routing/`](routing/), and a full
+pinned-public-data benchmark of a decision model as an agent search reranker lives in
+[study 08](../08-search-ranking-for-agents/). The other numbers below are aggregates from the
+production system.
 
 ## Setting
 
@@ -63,7 +63,9 @@ agent had read through other tools: account history, earlier correspondence, a p
 error. They were correctly "not in these sources" and wrong as flags. A checker that sees only the
 cited pages is checking a different evidence set from the one the writer used. Meanwhile a person
 already read every draft before it was sent, so the checker added noise beside a boundary that did not
-move.
+move. Giving a checker everything the agent read eliminates that evidence mismatch, though two
+practical snags remain: non-claims (greetings, sign-offs, offers) still trigger false flags unless
+filtered out first, and short-window local checkpoints truncate full traces.
 
 **The "already done?" reading** found three times as many repeats as the exact-id rule, and it
 over-flagged. It was one of four repeat guards stacked on the same symptom. The repeats came from several
@@ -95,9 +97,12 @@ agent in between.
 | After the run | Nobody | Removed |
 | A tool the agent calls | The agent, when it judges the question needs it | Kept |
 
-There is one condition on "kept": the tool had to be visible. When it was reachable only through a
-tool-search tool, the agent never used it (0 of 12 requests). Listed, it used it for all three
-mailbox-wide requests. Details are in study 01.
+There is one condition on "kept": the tool had to be visible. In a production check on a scratch
+mailbox (one trial per arm, DeepSeek V4.1 Flash), the agent used the set filter on `3/3`
+mailbox-wide requests when listed directly—finding `30/30` planted items while adding `~$0.03` per
+1,500 threads and cutting main-agent spend `15–46%`—and used it `0/12` times when reachable only
+through tool search (`22/30` found, indistinguishable from `23/30` with the tool absent). When a
+narrower client filter was enough, it left the set filter alone.
 
 ## Two cautions from the dropped experiments
 
@@ -109,9 +114,12 @@ the same as for text alone, which is the cheapest check: compare the token count
 image. The gateway's own image format works; the failure was the silent acceptance of the other one.
 
 **A good ranking is not a usable threshold.** Rewording the "already done?" question flipped 27 of 86
-answers. In study 01, thresholds fitted per question ranged from 0.19 to 0.99, and rewording one
-question moved 20 answers across the threshold while AUROC stayed at 0.998. Anything built on a fixed
-cut-off inherits that; a ranking shown to the agent does not.
+answers. On our set-filter checks, fitted thresholds varied from `0.19` to `0.99` across questions
+and models, and rewording a question flipped `9` answers on Clef, `26` on Jev 1.14, `37` on Clef
+Flash, and `54` on the open local checkpoint Laya (which matched hosted models on direct factual
+questions but fell behind on judgment and needed temperature recalibration)—even while ranking AUROC
+held at `≥ 0.998`. Anything built on a fixed cut-off inherits that instability; a ranking shown to
+the agent does not.
 
 ## Placement rules
 
@@ -121,12 +129,13 @@ cut-off inherits that; a ranking shown to the agent does not.
   never when it was reachable only through tool search.
 - **Return a ranking, not a cut.** Thresholds move with wording; the ranking does not. Let the agent
   read the top of the list.
-- **Give a checker what the writer read.** Our output checker was removed for its false flags; study 04
-  shows they disappear when it sees the same evidence as the agent.
+- **Give a checker what the writer read (and skip non-claims).** Our output checker was removed
+  because checking only cited sources flagged true sentences taken from other tool outputs; even with
+  full evidence, greetings and offers need to be skipped before checking.
 - **A flag nobody acts on is waste.** Our run review flagged correctly and its flags went to a page
   nobody read. Feed a finding into the next run or do not compute it.
 - **Before adding a guard, remove the split.** The "already done?" check was one of four repeat guards
-  on a symptom of separate agents not seeing each other's work. One agent removed the symptom (study 05).
+  on a symptom of separate agents not seeing each other's work. One agent removed the symptom ([study 02](../02-one-agent-loop/)).
 - **Do not route with a model when a rule or a default will do.** Our router chose the default every
   time; a keyword rule was within a few points of it.
 
