@@ -1,4 +1,4 @@
-"""Tasks for study 12 and the outcome check, judged on the world's final state.
+"""Tasks for study 11 and the outcome check, judged on the world's final state.
 
 Every task is one message arriving in the firm's operations inbox (world.py holds the firm). Three groups:
 

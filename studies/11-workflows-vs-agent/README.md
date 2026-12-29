@@ -1,4 +1,4 @@
-# 12 · Workflows versus one agent: where fixed code belongs
+# 11 · Workflows versus one agent: where fixed code belongs
 
 **Our position.** Put a capable tool-calling agent in charge of the work, with the same tools a workflow
 would call. Keep hard code only where a result must be exact or must not happen without a person:

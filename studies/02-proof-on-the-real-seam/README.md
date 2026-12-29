@@ -273,9 +273,9 @@ still run on hosted runners and never on the production host. Everything else ru
   data and credentials onto it.
 
 Codebase 2 shows what the alternative turns into. From March to October its main hosted workflow
-succeeded on 75 of 1,974 runs, and the nightly failed all 105. In a sample of failed runs, 41% never
-ran a step (runner allocation and a billing block), 19% failed lint before any test ran and 16% failed
-a governance gate. Only 5% reached a test suite. The tests ran inside agent sessions, where the agent
+succeeded on 75 of 1,974 runs, and the nightly failed all 105. In a sample of failed runs, most
+stopped before running a single test—failing at runner startup, lint, or a governance gate—so only
+a small fraction ever reached a test suite. The tests ran inside agent sessions, where the agent
 that wrote the code decided whether red meant the code was wrong or the test was. A gate that is
 always red tells you nothing, and every agent that reads its output learns that red is normal.
 
