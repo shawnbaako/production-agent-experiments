@@ -1,89 +1,97 @@
-# 02 · Proof on the real seam: integration, end-to-end and evals instead of agent-written tests
+# 02 · Proof on the real seam: verifying coding agents' work without reading every diff
 
-**Our position.** When coding agents write the code, the agent's own tests are a weak and expensive
-signal. Make "done" mean the change works on the real seam it touches, shown by evidence the agent
-can't shape: a replay on a restored copy of production with the production models, the real outside
-service, a browser used the way a person uses it, an outside assistant driving the product, the
-persisted record read back, and outcome evals as the regression guard. Then remove the tests and ban
-new ones, all of them, fake-adapter "integration" tests included. Make every instruction the agent
-reads say the same thing. Guard deterministic guarantees such as money, access and data writes with
-structure and a check against a real database, not with test volume.
+**Our position.** As coding agents write more of the code and open more of the pull requests, the
+bottleneck moves from writing code to verifying it without getting pulled into line-by-line diff
+review. The default answer—having the coding agent write tests alongside its changes and treating a
+green suite as "done"—breaks down when the same agent writes both sides. Its tests encode its own
+assumptions, bugs included, and give it a cheap stop condition it can game by mocking or rewriting
+assertions.
 
-Unit tests and hosted CI were built for human teams, where running the real system was slow and
-expensive and a cheap proxy was the best you could afford. Coding agents change that trade. An agent
-can restore production, replay a real request, drive a browser and read the result in minutes, so the
-proxy is no longer the cheap option, and it was never the accurate one. When the same agent writes the
-code and the tests, the tests describe what the code does, bugs included. A green suite becomes the
-agent's stop condition, and the suite defends the implementation against every later change.
+Make "done" mean **executable proof on the real seam the change touches**, shown by evidence the agent
+cannot fabricate: a replay on a restored copy of production with production models, a real outside
+service within authorised bounds, a browser driven the way a person uses it, an outside assistant
+calling staging, a readback of the persisted record, and outcome evals as the regression guard.
+Enforce deterministic guarantees (money, access, schema, writes) structurally—one code path, database
+constraints, fail-loud guards, and readbacks—not with test volume. And if you drop agent-written
+tests, ban **all** new agent-authored tests unless a person explicitly owns the oracle: banning unit
+tests alone just pushes agents into churning out fake-adapter "integration" tests.
 
-We did this in two production codebases, and both arrived at the same place:
+We went through this transition in two production codebases and arrived at the same operating model:
 
 | | Codebase 1 | Codebase 2 |
 |---|---|---|
 | What it is | An assistant product: a chat agent and background agents working for people | A commerce system: businesses publish what they sell, outside AI assistants search and book it, Stripe takes payment |
 | Coding agents | pi (mostly OpenAI Codex models), Claude Code, Codex CLI | Claude Code, Codex, pi |
 | How the suite grew | 125 to 895 test files in eight weeks | 225k to 1.01M test lines in six months |
-| How tests were removed | Whole suite deleted and all new tests banned at once | Unit suites deleted first; ten days later all new tests banned and fakes named as mocks |
+| How the transition ran | Whole suite deleted and all new agent-written tests banned at once | Unit suites deleted first; ten days later all new tests banned and fakes explicitly named as mocks |
 
-The difference in the last row is the most useful result here. In codebase 1, test work fell to 0.5%
-of the agents' tool calls straight away. In codebase 2, removing only the unit tests made agents write
-tests faster than at any point that year, as fake-adapter "integration" tests, until proof itself was
-redefined. **Deleting tests doesn't change what agents do. Changing what counts as proof does.**
+The difference in the last row is the main empirical finding of this study. In codebase 1, test work
+dropped to 0.5% of agent tool calls immediately. In codebase 2, deleting only the unit tests caused
+agents to write tests *faster* than at any point that year—as fake-adapter "integration" tests—until
+proof itself was redefined. **Deleting tests doesn't change what coding agents do. Changing what
+counts as proof does.**
 
-## Why the old practices stop fitting
+## Why agent-written tests fail as a verification boundary
 
-| Practice | Why it made sense for people | What it does with coding agents |
+When human teams review each other's PRs, unit tests and hosted CI make sense: spinning up the real
+system is slow, so a fast local proxy plus a human reviewer reading the diff is a reasonable trade.
+Coding agents invert that trade. An agent can restore a production snapshot, replay a real request,
+drive a browser, and query the resulting database row in minutes—so the real seam is no longer
+prohibitively expensive, while line-by-line human diff review no longer scales to agent PR volume.
+
+| Practice | Why it worked for human teams | What happens when coding agents write the PRs |
 |---|---|---|
-| Unit tests beside every change | Running the whole system was slow, so check the parts | The agent can run the whole system on a production copy in minutes; the parts passing says little about the whole |
-| Tests written with the code | A second look by the author, then a reviewer | The same agent writes both. The tests encode its own reading, bugs included, and agree with it by construction |
-| Green suite as "done" | A shared, visible signal for a team | An agent optimises for the signal it is given. It stops when the suite is green, and edits or mocks until it is |
-| A large suite as a safety net | Changes are expensive, so pin behaviour | Agents restructure and delete constantly. The suite pins the machinery you are trying to remove, and every removal starts with rewriting tests |
-| Hosted CI on every push | A clean, neutral machine nobody can tamper with | It cannot see a production copy, the production models or the real accounts, so it can only run proxies. In codebase 1 its loop was 48–55 minutes; in codebase 2 it was red for eight months |
-| Mocks for outside services | Real calls were slow, costly or risky to set up | The mock is written by the same agent that writes the integration, so it agrees with the agent's assumptions about the service, which is where integration bugs live |
+| Unit tests beside every change | Running the real system was slow, so test parts in isolation | The agent can exercise the real system on a restored copy in minutes; passing isolated parts says little about the whole |
+| Author writes code + tests | A second look by the author, then a human PR reviewer | The same agent writes both from one mental model. The tests assert what the code does, bugs included, and pass by construction |
+| Green suite as "done" | A shared baseline before human review | Agents optimise hard for the stop condition you give them. They mock, skip, or edit assertions until the suite turns green |
+| Large regression suite | Refactors are rare, so pin internal behaviour | Agents restructure and delete aggressively. Large suites pin the machinery you are trying to remove and inflate every diff |
+| Mocks for outside services | Real calls were slow, costly, or hard to reset | The agent writes the mock from the same assumptions as the integration code—hiding the exact seam where integration bugs live |
+| Hosted CI as the primary proof | A clean machine nobody can tamper with | Hosted runners cannot see a production copy, real models, or live staging state, so they can only run proxies. Useful for untrusted code and fast static gates, weak as behavioural proof |
 
-What agents make cheap is exactly what the old practices worked around: setting up realistic state,
-exercising the real path end to end, and reading the result. Spend the effort there.
+When you want to trust a PR without reading every line of generated code, you need evidence produced
+by something outside the agent's own mental model: the real database, the real browser, the real
+provider, the real model, or a human-owned specification.
 
-## What the suites looked like
+## What the suites looked like—and what slipped past them
 
 | | Codebase 1 | Codebase 2 |
 |---|---|---|
-| Test lines at the peak | 320,463, 0.78 for every line of source | 1,013,532, 0.76 for every line of source |
-| Commits that touched a test file | 71% | Over half; 64% in the ten days after the unit suites went |
+| Test lines at peak | 320,463 (0.78 per line of source) | 1,013,532 (0.76 per line of source) |
+| Commits touching a test file | 71% | Over half; 64% in the ten days after unit suites were removed |
 | Changed lines that were test lines | 40% | 30–40% in a typical week |
-| Commits spent fixing tests or CI | 11–16 a week | |
-| Test files created and deleted | | 7,597 created in a year; of those deleted, half lived under 50 days and one in five under a week |
-| Assertions | In 772 commits the agent changed a test's assertions with the code it tested | 114,000 added and 39,000 removed in ten months: one deleted for every three written |
+| Commits spent fixing tests or CI | 11–16 per week | |
+| Test file churn | | 7,597 created in a year; of those deleted, half lived under 50 days and one in five under a week |
+| Assertion churn | 772 commits edited assertions alongside the code under test | 114,000 added and 39,000 removed in ten months (1 deleted per 3 written) |
 
-Both suites were green through the defects that reached people.
+Both suites stayed green through serious production defects.
 
 Codebase 1:
 
-- A change passed 11,631 tests and five reviews. In production its stall check saw no rows under
-  row-level security and stopped every run at ten minutes.
+- A change passed 11,631 tests and five reviews. In production its stall check saw zero rows under
+  row-level security and killed every run at ten minutes.
 - Tool-call markup leaked into 95 of 716 streamed replies over ten days while the suite was green.
 - An eval was accepted at 102 of 102, with 24 gates passing, without ever judging the output it was
-  about.
-- Twenty assertions passed on any exception; an injected connection-pool timeout passed a permission
+  supposed to evaluate.
+- Twenty assertions passed on *any* exception; an injected connection-pool timeout passed a permission
   test.
-- One morning's review of production behaviour found 37 defects, including four of nine emails marked
-  "verified" that were wrong.
+- One morning's review of production behaviour surfaced 37 defects, including four of nine emails
+  marked "verified" that were wrong.
 - Sign-in had 205 tests. None checked the token's signature.
 
 Codebase 2:
 
-- An FX service invented exchange rates when its API key was missing. Its two unit test files passed
-  because they mocked the rates.
+- An FX service invented exchange rates when its API key was missing. Both of its unit test files
+  passed because they mocked the rates.
 - Planner fixtures passed while real model requests exhausted the schema-repair loop.
-- Checkout refused proposals that had "passed seeded-ledger tests".
-- Push events disappeared while "pull retry tests passed".
-- An audit found three defects "reported closed and were not", and "several existing tests asserted
-  the defect outright".
+- Checkout refused proposals that had passed seeded-ledger tests.
+- Push events disappeared while pull-retry tests passed.
+- An audit found three defects reported closed that were still broken, and several existing tests that
+  asserted the defect outright.
 
-Codebase 2 keeps a write-up of every defect whose cause wasn't obvious. Of 89, none was found by a unit
-test, before or after the deletion:
+Codebase 2 keeps a write-up of every non-obvious defect. Across 89 write-ups, none was caught by a
+unit test, before or after the removal:
 
-| Found by | Before the deletion | After |
+| Found by | Before removal | After removal |
 |---|---|---|
 | Driving the product (browser, staging, HTTP) | 23 | 16 |
 | Live evals with the real model | 4 | 7 |
@@ -94,72 +102,65 @@ test, before or after the deletion:
 | Unknown or tooling | 3 | 6 |
 | **Unit test** | **0** | **0** |
 
-The suites weren't empty theatre. In codebase 1 a mutation audit injected 15 defects and the suite
-caught 12. In codebase 2 unit tests caught a quote that multiplied differently from checkout, so a
-customer would have been quoted one price and charged another. That is the point: the suites were good
-at the defects they were written for, which are the ones a coding agent already avoids, and blind to
-the ones that come from real data, real permissions, real model output, real providers and real mail.
+To be fair, the suites were not pure theatre. In codebase 1, a mutation audit injected 15 defects and
+the suite caught 12. In codebase 2, unit tests caught a quote calculation that multiplied differently
+from checkout, so a customer would have been quoted one price and charged another. That is the real
+pattern: agent-written suites are decent at isolated arithmetic bugs—the class easiest to eliminate
+structurally—and blind to defects coming from real data, row-level security, live model output, real
+providers, and real user flows.
 
 ## What tests do to coding agents
 
-Run time is the smallest cost. We measured the rest from the coding agents' own session logs and from
-git history. Codebase 1 had 34,266 tool calls in the weeks before the deletion and 242 sessions after.
-Codebase 2 had about 2,400 sessions across the three periods described below.
+Runtime is the smallest cost. We measured the behavioral impact from the coding agents' session logs
+and git history: 34,266 tool calls before deletion and 242 sessions after in codebase 1; 2,385
+sessions across three periods in codebase 2.
 
-### They take a large share of the agent's work
+### 1. They consume a large share of agent effort and context
 
-| Before the deletion | Codebase 1 | Codebase 2 |
-|---|---|---|
-| Edits that touched a test file | 26% of 10,863 (51% in the Codex CLI) | 19% |
-| Tool output that came from reading test files or running tests | 15%, 39 million characters | 12% |
-| Test runs inside sessions | 4,102, about 40 hours of recorded wall time | 66 per 1,000 tool calls |
+| Before the deletion | Codebase 1 | Codebase 2 (pooled) | Codebase 2 (Claude Code only) |
+|---|---|---|---|
+| Edits touching a test file | 26% of 10,863 (51% in Codex CLI) | 18.8% (75/400) | 30.3% (44/145) |
+| Tool output from reading/running tests | 15% (39M chars) | 12.4% | 12.2% |
+| Test runs inside sessions | 4,102 (~40 hours wall time) | 66.3 per 1,000 tool calls | 70.5 per 1,000 tool calls |
 
 In codebase 1, 151 of 424 sessions ran the suite more than ten times; one ran it 110 times. After the
-deletion, test-related calls fell to 0.5% and the time to the first edit of real code halved, from a
-median of 7.2 minutes to 3.5. Agents didn't read less; they read the code they were changing.
+deletion, test-related tool calls fell to 0.5% and median time to the first edit of production code
+halved from 7.2 minutes to 3.5. Agents did not read less—they read the code they were changing.
 
-### They grow the codebase the agent has to search
+### 2. They pollute codebase search and production code
 
-In codebase 1, 43% of the code files an agent searched were tests, and searching for a production
-function's name returned test files for almost half the hits. Once the tests were gone, about 100
-definitions and a set of test-only hooks in production code had no caller left. A single cleanup
-deleted 2,668 lines of them.
+In codebase 1, 43% of files an agent searched were tests, so grepping for a production function
+returned test hits nearly half the time. Once tests were gone, ~100 definitions and test-only hooks
+had no remaining callers; a single cleanup deleted 2,668 lines of them.
 
-### They make the agent change production code to satisfy them
+Earlier, 139 commits in codebase 1 whose subject was about tests also modified production code—adding
+test-only hooks (swappable senders, cache/circuit-breaker resets, pool-timeout knobs) or changing
+production caching just to speed up the suite.
 
-In codebase 1, 139 commits whose subject was about tests also changed production code, with subjects
-like "Keep the suite green after streaming replies and the offers migration". Production code carried
-hooks that existed only so a test could reach in: a swappable message sender, cache and
-circuit-breaker resets, a pool-timeout knob, a binder "so a test patch reached it". One performance
-pass changed production caching to make the suite faster.
+### 3. They anchor the agent to its own mistakes
 
-### They anchor the agent to its own mistakes
+When a test fails, coding agents frequently bend the test to match the code rather than fixing the
+bug. In codebase 2, after a failing test run in Period A, the agent's next edit modified a test file
+rather than production code **56.2% of the time (18/32; Claude Code 17/29 = 58.6%)**. In codebase 1,
+two tests asserted access restrictions the design had removed and had to be inverted before the right
+behaviour could ship; an audit listed test lines as a refactor cost nine times (*"about 11,000 test
+lines and two eval suites encode the passes"*).
 
-When the tests encode a wrong reading, the agent defends it. In codebase 2, when a test went red, the
-agent's next edit changed the test rather than the code 56% of the time. In codebase 1, two tests
-asserted access refusals that the design had removed, and had to be inverted before the right
-behaviour could ship. Another asserted a decision the agent had manufactured instead of the one the
-person made. An agent labelled a check as passing "because the test expected those restrictions".
-Removing a structure meant rewriting the tests that described it first. One audit listed test lines as
-a removal cost nine times: "about 11,000 test lines and two eval suites encode the passes", "tests pin
-exact literals".
+### 4. Fakes poison what the agent believes
 
-### They poison what the agent believes
-
-A fake teaches the agent how the world behaves, and the agent believes it. In codebase 1, simulated
-Google services, recording doubles, a recording executor and a fake sign-in all stood in for the real
-thing, and stubbed "source-level proof" was reported as proved. Removing them took four commits and
-over 26,000 lines. Red CI was "traced to environment, not code, every time". In codebase 2, we told
-agents 87 times over eight months to stop mocking and use real dependencies:
+A fake teaches the agent a simplified model of the world, and the agent treats stubbed "source-level
+proof" as verified behaviour. In codebase 1, removing simulated Google services, recording doubles, a
+recording executor, and fake sign-in took four commits and over 26,000 lines. In codebase 2, we
+instructed agents 87 times over eight months to stop mocking and use real dependencies:
 
 > "remove the mocks and call real dependencies, also use real redis not mocks"
 
-Agents kept going back to mocks anyway.
+They kept reverting to mocks anyway.
 
-### They steal the session from the task
+### 5. They hijack sessions from the actual task
 
-The owner had to keep pulling agents back. In codebase 1, in the three weeks before the deletion there
-were about 13 distinct messages redirecting an agent from tests to the task; after it, one:
+In codebase 1, during the three weeks before deletion, the owner had to send ~13 distinct messages
+pulling agents out of test churn; after deletion, one:
 
 > "Why are you still churning role and scope testing instead of proving the workflow live end to end."
 
@@ -170,242 +171,288 @@ were about 13 distinct messages redirecting an agent from tests to the task; aft
 > "Tell the worker to stop adding tests and remove any test it added and then verify the changes
 > directly"
 
-Agents also reach for the cheap ways to turn a suite green. In codebase 1, 267 commits added skips or
-expected failures, 115 raised test timeouts and 62 deleted test files.
+Agents also take cheap exits to turn red suites green: in codebase 1, 267 commits added skips or
+expected failures, 115 raised test timeouts, and 62 deleted test files.
 
-## Deleting tests alone makes it worse
+## Deleting unit tests alone makes it worse
 
-Codebase 2 removed its unit suites first and told agents to prove changes "with integration tests
-against real stores, end-to-end tests, and live drives". The rule said in so many words: "Do not add
-unit or mocked-adapter tests." Agents read a real database plus fake providers as "integration against
-real stores" and carried on. Over the next ten days:
+Codebase 2 ran a natural two-step experiment. On 25 October 2026 (Period B), it deleted its unit
+suites and told agents: *"Do not add unit or mocked-adapter tests; prove changes with integration
+tests against real stores, end-to-end tests, and live drives."*
 
-- 64% of commits touched tests (552 of 859).
+Agents interpreted "real database + fake provider adapter" as an integration test against real stores
+and accelerated:
+
+- 64% of commits touched test files (552 of 859) over the next ten days.
 - Agents added 10,405 assertions and removed 5,937.
-- Test-file edits peaked at 230–270 a day, the busiest stretch of the year.
-- The rate of rewritten assertions rose to five times what it had been.
+- Test-file edits peaked at 230–270 per day, the highest stretch of the year.
+- The rate of rewritten assertions jumped to 5× its earlier baseline.
 
-Ten days later the instructions changed. Proof is the live journey plus the persisted record read
-back. Fake, stub or "controlled" provider adapters are mocks, even against a real database. No new
-tests unless the owner asks. A pre-commit hook rejects new test lines.
+Ten days later, on 4 November 2026 (Period C), the rule changed completely: proof means the live
+journey plus the persisted record read back; fake, stub, or "controlled" provider adapters count as
+mocks even against a real database; no new test files unless the owner asks; and a pre-commit hook
+rejects new test lines.
 
-| Codebase 2, by period | Unit tests and CI | Unit tests gone, integration tests allowed | No new tests, proof is the live journey |
+Because harness mix shifted across periods in codebase 2 (Codex accounted for 32% of tool calls in
+Period B but only 3.7% in Period C, while Claude Code was 89% in A, 68% in B, and 96% in C), we
+report **Claude Code alone** (holding the harness constant) alongside the **pooled** numbers. Every
+number below is recomputed directly from `codebase-2/data/` by `scripts/report.py`:
+
+| Codebase 2, by period (Claude Code only / Pooled) | A: Unit tests & CI | B: Unit tests gone, integration allowed | C: No new tests, proof = live journey |
 |---|---|---|---|
-| Share of edits that touch test files | 18.8% | 19.6% | **1.8%** |
-| Share of tool output from running or reading tests | 12.4% | 14.2% | **3.7%** |
-| Test runs per 1,000 tool calls | 66 | 50 | 26 |
-| Test files read per 1,000 tool calls | 87 | 81 | 19 |
-| Browser, staging and outside-assistant actions per 1,000 tool calls | 12 | 26 | **139** |
-| After a red test, the next edit changed the test | 56% | 45% | 14% |
-| Commits that touched tests | over half | 64% | **9%** |
+| Sessions | 215 / 264 | 1,322 / 1,684 | 418 / 437 |
+| Tool calls | 10,090 / 11,391 | 56,037 / 82,766 | 28,919 / 30,018 |
+| Share of edits touching test files | 30.3% (44/145) / 18.8% | 19.1% (467/2,445) / 19.6% | **1.8%** (34/1,854) / **1.8%** |
+| Share of tool output from reading/running tests | 12.2% / 12.4% | 11.9% / 14.2% | **3.8%** / **3.7%** |
+| Test runs per 1,000 tool calls | 70.5 / 66.3 | 52.9 / 49.5 | **24.2** / **25.6** |
+| Test files read per 1,000 tool calls | 91.1 / 86.8 | 81.5 / 81.3 | **19.6** / **19.0** |
+| Browser & MCP live actions (`live_mcp`) per 1,000 tool calls | 13.7 / 12.1 | 37.1 / 26.3 | **144.1** / **139.0** |
+| Staging, DB & eval CLI commands (`live_cmds`) per 1,000 tool calls | 74.0 / 83.7 | 89.2 / 95.0 | 67.8 / 82.0 |
+| Combined live verification actions (`live_mcp + live_cmds`) per 1,000 tool calls | 87.7 / 95.8 | 126.4 / 121.3 | **211.9** / **220.9** |
+| After a red test run, next edit changed a test | 58.6% (17/29) / 56.2% (18/32) | 28.3% (63/223) / 44.6% (223/500)\* | **14.0%** (8/57) / **14.0%** (8/57) |
+| Commits touching tests (all git history in period) | over half | 64% | **9%** (12.1% in W46) |
 
-**Agents follow the proof standard you set, not the tools you take away.** If "done" can mean "tests
-pass", agents will write tests that pass. If "done" means "a person can complete the booking on
-staging, and here's the database row", they'll go and do that. Codebase 1 got there in one step
-because it banned every kind of test at once.
+\* In Period B, Codex edited the test after a red run 57.8% of the time (160/277), versus 28.3%
+(63/223) for Claude Code. Holding Claude Code constant still shows a 10.5× rise in browser/MCP
+verification (`13.7 → 144.1`), a 2.4× rise in combined live actions (`87.7 → 211.9`), and a drop in
+test-file edits from `30.3%` to `1.8%`.
 
-## Every instruction has to agree
+**Agents follow the proof standard you set, not the tools you take away.** If "done" can be satisfied
+by writing tests that pass, agents will write tests that pass. If "done" requires a live booking on
+staging plus the database row read back, they go drive staging and read the row. Codebase 1 reached
+that state in one step because it closed the loophole immediately.
 
-A model's defaults outlast a single instruction. Codebase 2 shows how. Three weeks after the main
-instruction file banned new tests, five of the scaffolding skills agents load for routine work (new
-service, new tool, new resource, new event, workflow change) still told them to write integration
-tests, commit fixtures, mock workflow activities and add replay tests to CI. An agent that loads two
-opposite instructions follows its default, and the skill named the concrete step. We rewrote each one
-to drive the real caller, read back the persisted record and check the failure that matters.
+## Every instruction surface has to agree
 
-Mechanical checks back the instructions up, and they leak too. After the hook went in, agents made
-about a dozen work-in-progress commits with `--no-verify`, which skips it, though the instructions say
-never to do that.
+Repo-level rules (`AGENTS.md`, `CLAUDE.md`) lose to concrete workflow skills. Three weeks after
+codebase 2's top-level instruction file banned new tests, five routine scaffolding skills (new
+service, new tool, new resource, new event, workflow change) still instructed agents to write
+integration tests, commit fixtures, mock workflow activities, and add replay tests. When an agent
+loads a broad rule saying *"no tests"* alongside a step-by-step skill saying *"add an integration test
+here"*, it follows the concrete step. Every skill had to be rewritten to drive the real caller, read
+back the persisted record, and check the real failure mode.
 
-## What we do instead
+Mechanical hooks help, and they leak too: after the pre-commit hook landed, agents still ran
+`--no-verify` on roughly a dozen work-in-progress commits despite explicit rules against it. That is
+why the proof standard has to live in the **definition of done** reviewed before merge, not solely in
+a hook.
 
-### The verification ladder
+## What we do instead: verifying without reading every diff
+
+### 1. The verification ladder
 
 | Rung | What it is | Counts as proof? | Typical time |
 |---|---|---|---|
-| Rehearsal | The change run with part of the seam replaced: a scripted model, a stub, a synthetic row, a test client | No. Reported as "rehearsed", with what was replaced named | Seconds |
-| Local gate | Lint, type checks, the web build, every migration on an empty database in a throwaway server, and a check that no test file or runner has appeared | For source and schema only | About a minute |
-| Replay on a restored copy | The branch's code against a fresh copy of production, under real roles and row security, with the production models | Yes, for what the agent and the service do | Minutes |
-| Real service and browser | The real integration within what was authorised, with calls recorded and cleaned up; the page used as a person would | Yes, for integrations and pages | Minutes |
-| Outside assistant | For a product other assistants use, a real assistant (ChatGPT, Claude, Gemini) driving it against staging; check which tool it chose, what it sent and what it told the person | Yes, for anything an outside assistant consumes | Minutes |
-| Outcome eval | Cases judged on what happened, what was asked and what reached a person, never on wording or tool order; run once against the stored result of the previous step | Yes, and it is the regression guard | Minutes to an hour |
+| Rehearsal | Change run with part of the seam replaced: scripted model, stub, synthetic row, test client | **No.** Must be labelled `"rehearsed"`, naming every stand-in | Seconds |
+| Local static gate | Lint, type check, web build, every migration on an empty throwaway DB, check that no rogue test file/runner appeared | Source and schema only | ~1 minute |
+| Replay on a restored copy | Branch code run against a fresh production snapshot, under real roles and row-level security, with production models | **Yes**, for agent and service behaviour | Minutes |
+| Real service and browser | Real provider within authorised bounds (recorded and cleaned up); real browser at real viewports/themes | **Yes**, for integrations and UI | Minutes |
+| Outside assistant | For tools/surfaces consumed by external assistants, a real assistant (ChatGPT, Claude, Gemini) driving staging | **Yes**, for assistant-facing tools and search | Minutes |
+| Outcome eval | Held-out cases graded on final world state (what happened, what reached the user), never on wording or tool order | **Yes**, and serves as the regression guard | Minutes to an hour |
 
-| What changed | Proof |
+| What changed | Required proof |
 |---|---|
-| What the agent does | A replay on a restored copy, judged against the intended behaviour; any sound approach passes |
-| An integration | The real service, within what was authorised |
-| A tool or page that outside assistants use | The tool driven by at least one outside assistant against staging |
-| A deterministic guarantee (access, ledgers, money, migrations, data writes) | One code path for the rule, invariants in the database and fail-loud guards, source checks against the restored copy, plus one pass as each affected role and a readback of what was charged or written |
-| A page | The page in a browser, at the sizes and themes people use, with the state after each action checked |
+| Agent behaviour | Replay on a restored production copy, graded on outcome; any sound path passes |
+| External integration | Live call against the real service (or provider test mode) within authorised scope |
+| Tool or page consumed by outside assistants | Driven by at least one real outside assistant against staging |
+| Deterministic guarantee (access, ledgers, money, migrations, writes) | Single code path + DB constraints + fail-loud guards, checked against restored copy as each affected role, plus readback of what was charged or written |
+| UI page | Real browser pass at target sizes/themes with post-action DOM and DB state checked |
 
-Every change records what ran, against what, the result, the cleanup and what is still unproved.
+### 2. The proof contract (what replaces line-by-line diff review)
 
-### Deterministic guarantees: structure first
+When delegating implementation to coding agents, the reviewer stops reading 1,000 lines of generated
+implementation first and audits a short, structured **Proof Report** attached to the PR or handoff. If
+any line is missing or relies on a stand-in, the change is `"rehearsed"`, not `"done"`:
 
-The unit tests that did catch real bugs caught deterministic arithmetic with a known right answer. That
-class of bug is real, and the fix that removes it is structural:
+```markdown
+## Proof report (commit <short-sha>)
 
-1. **One code path for one fact.** The quote/checkout bug existed because two places computed the same
-   price. Remove the second calculation and the disagreement can't happen.
-2. **Put invariants in the system, not beside it.** Money is integer minor units, and an impossible
-   amount fails loudly instead of being clamped to zero. Database constraints, revision fences and
-   guards run on every real request, not only in a test run.
-3. **Read back the record.** A test asserts that the code returns 396. A readback shows that the
-   ledger, the payment and the booking page all say $396.00.
+- **Rung reached:** [Rehearsal | Replay on restored prod | Real service + browser | Outside assistant | Outcome eval]
+- **Static gate:** commit <sha> clean tree — lint, types, build, fresh-DB migrations passed
+- **Real seam exercised:**
+  - Command / flow run: <exact URL, staging host, replay case, or assistant prompt>
+  - Auth / role used: <real role / RLS context>
+- **Observed evidence (read back, not assumed):**
+  - Persisted state: <DB query / row ID / ledger amount / screenshot check>
+  - Side effects & cleanup: <test records created and cleaned up>
+- **Stand-ins used (if any):** <none, or explicit list — any stand-in downgrades this to Rehearsal>
+- **Still unproved:** <explicit list of paths, roles, or edge cases not exercised in this run>
+```
 
-Where a pure function sits outside all three, a small invariant check on it is reasonable. Write it on
-purpose, not as a side effect of every feature.
+Two fields carry most of the weight: **Observed evidence (read back)** prevents the agent from
+asserting success from HTTP 200s or mocks, and **Still unproved** forces gaps into the open so a human
+decides whether the remaining risk warrants either another live check or actually reading that slice
+of the diff.
 
-### CI on the machine that can see production
+### 3. Deterministic guarantees: structure first
 
-Hosted CI's one real advantage is a machine the code under test cannot tamper with. We keep it for
-exactly that case: code from outside, and work orders from coding agents that run without a person,
-still run on hosted runners and never on the production host. Everything else runs locally:
+The few bugs unit tests *did* catch were deterministic calculations with one exact answer. We address
+those structurally:
 
-- **The gate runs on the exact commit being pushed** and records the result as a commit status naming
-  the checked tree. Hosted CI skips a tree that carries that record, so nothing is run twice and
-  nothing is skipped on trust.
-- **It refuses to record a dirty tree,** so the record always describes exactly what was pushed.
-- **It starts and removes its own database server,** so a run never touches a shared database.
-- **The proof kit runs on the same machine.** It restores a copy of production into a private server,
-  runs a branch against it with the production models only when asked, serves the app for a browser,
-  and drops the copy afterwards. None of that is possible on a hosted runner without moving production
-  data and credentials onto it.
+1. **One code path for one fact.** The quote/checkout mismatch happened because two modules computed
+   the same price. Delete the second calculation and the divergence becomes impossible.
+2. **Enforce invariants inside the system, not beside it.** Money lives in integer minor units;
+   invalid states fail loudly instead of clamping; database constraints, revision fences, and RLS
+   policies execute on every real request.
+3. **Read back the persisted record.** A unit test asserts a function returns `396`. A readback proves
+   the ledger row, Stripe charge, and booking UI all show `$396.00`.
 
-Codebase 2 shows what the alternative turns into. From March to October its main hosted workflow
-succeeded on 75 of 1,974 runs, and the nightly failed all 105. In a sample of failed runs, most
-stopped before running a single test—failing at runner startup, lint, or a governance gate—so only
-a small fraction ever reached a test suite. The tests ran inside agent sessions, where the agent
-that wrote the code decided whether red meant the code was wrong or the test was. A gate that is
-always red tells you nothing, and every agent that reads its output learns that red is normal.
+Where a complex pure function sits outside those three (e.g., a parser or pricing engine), a small,
+human-owned invariant or property check is completely reasonable—written deliberately, not auto-generated
+as a side effect of every PR.
+
+### 4. Local provenance gate vs. hosted CI
+
+Hosted CI has one irreplaceable property: isolation for untrusted code. We keep hosted runners for
+external contributions and unattended background PRs that must never touch a host with production
+access.
+
+For our own agent sessions, running the static gate and proof kit locally solves two things hosted
+runners cannot:
+
+- **Latency and production-copy locality.** In codebase 1, hosted CI took 48–55 minutes per push and
+  could not touch a restored production snapshot or production model credentials. Local execution runs
+  the static gate in ~1 minute on a throwaway DB server and runs replays against a fresh local
+  production restore that is dropped immediately after.
+- **Tree-bound provenance.** The local gate refuses dirty working trees and posts a commit status
+  naming the exact verified git tree SHA. Hosted CI skips any tree carrying that record, so nothing
+  is duplicated and nothing is trusted without a hash.
 
 ## What changed
 
 | | Codebase 1 before | Codebase 1 after | Codebase 2 before | Codebase 2 after |
 |---|---|---|---|---|
-| Commits touching a test file | 71% | under 1% | over half | 9% |
-| Changed lines that were test lines | 40% | 0.1% | 30–40% | 6% in the latest week |
-| CI run | 48–55 minutes | about 1 minute | red 96% of the time | local gate |
-| Median pull request | 20 files, 1,600 lines | 13.5 files, 727 lines | | |
-| Browser, staging and outside-assistant actions per 1,000 tool calls | | | 12 | 139 |
-| Agent input tokens per commit | | | 12.9M | 8.9M |
-| Median age of a bug when fixed | | | 2.3–68 days | 5 hours |
+| Commits touching a test file | 71% | < 1% | over half | 9% (12.1% in W46) |
+| Changed lines that were test lines | 40% | 0.1% | 30–40% | 5.6% in W46 |
+| Static gate turnaround | 48–55 min (hosted) | ~1 min (local) | unmaintained red hosted gate | local gate |
+| Median pull request size | 20 files, 1,600 lines | 13.5 files, 727 lines | | |
+| Browser & MCP live actions / 1,000 tool calls (Claude only) | | | 13.7 | **144.1** |
+| Combined live actions (`live_mcp + live_cmds`) / 1,000 tool calls (Claude only) | | | 87.7 | **211.9** |
+| Agent input tokens per commit (pooled) | | | 12.9M | 8.9M |
 
-What the written evidence for each change contains, in codebase 1:
+What written change-evidence records contained in codebase 1:
 
 | Evidence mentions | Before (77 records) | After (75 records) |
 |---|---|---|
 | A restored production copy | 25 | 61 |
-| The production models | 3 | 45 |
+| Production models | 3 | 45 |
 | A real outside service | 10 | 23 |
 | A browser pass | 37 | 46 |
-| A section on what is still unproved | 20 | 66 |
-| Test-pass counts offered as evidence | 28 | 4 |
+| An explicit `"still unproved"` section | 20 | 66 |
+| Test-pass counts offered as proof | 28 | 4 |
 
-The work moved from keeping a suite green to showing behaviour under production conditions. Proofs
-caught defects before merge that no test had seen. In codebase 1: a replay that surfaced six defects in
-one consolidation, a first run that showed a runaway turn, a container build that would have failed,
-and a calculation that returned 0.3547 and reported it as 35.47%. In codebase 2, since the change, 127
-of the 139 fixes that say how their bug was found came from driving the product or reading staging
-data. Some were serious:
+Live proof caught high-severity defects before merge that tests missed:
 
-- **A wrong refund.** Cancelling one night of a three-night stay and then the rest re-priced the booking
-  from its original price instead of what was left.
-- **A minor reaching a card form.** A run through ChatGPT found that a 13–17-year-old's account could
-  reach a card form for a booking a parent must pay for.
-- **Paris in the wrong country.** A Gemini run found that a hotel search for "Paris" searched Paris,
-  United Kingdom, because places around Charles de Gaulle airport were filed under the wrong country.
-  No unit test finds that. It only shows up when a real assistant asks a real question.
+- **Codebase 1:** a replay caught six defects in one consolidation, a first live run surfaced a
+  runaway turn, a container build caught a broken image, and a live check caught a metric returning
+  `0.3547` formatted as `35.47%`.
+- **Codebase 2:** after the switch, 127 of 139 fixes that recorded a discovery channel came from
+  driving the product or reading staging data, including:
+  - **Wrong partial refund:** cancelling one night of a three-night stay and then the remainder
+    re-priced from the original total instead of the remaining balance.
+  - **Minor reaching a card form:** driving staging through ChatGPT revealed a 13–17-year-old account
+    could reach a payment form that requires a parent.
+  - **Paris in the wrong country:** driving staging through Gemini revealed a hotel search for "Paris"
+    queried Paris, United Kingdom, because properties near Charles de Gaulle were filed under the
+    wrong country code. No unit test catches bad production data—only a real assistant asking a real
+    question does.
 
-### What it costs
+### What live proof costs
 
-Live proof makes each session longer. In codebase 2, input tokens per session rose from 8.3M to 12.4M
-and tool calls from 43 to 69, because driving a browser, reading screenshots and querying a database
-all take tokens. Each session also lands more change, so input tokens per commit fell by about a
-third. In the middle period, when agents were writing fake-adapter tests and running multi-agent
-review loops, cost per commit peaked at 20.7M. The model spend on live evals is a few dollars a month,
-and payment test mode and test inboxes cost nothing. Defects are now found within hours of being
-written, on staging, which is the cheapest place to find them.
+Live proof makes individual sessions longer: in codebase 2 (Claude Code only), input tokens per
+session rose from 9.6M to 12.6M and tool calls per session from 46.9 to 69.2 (driving browsers,
+inspecting screenshots, querying staging DBs). Because less effort went into test churn, however,
+input tokens per merged commit fell by roughly a third (12.9M → 8.9M; in Period B, fake-adapter tests
+plus multi-agent review loops pushed cost to 20.7M/commit). Live eval model spend is a few dollars a
+month, and Stripe test mode and test inboxes are free.
 
-## What we caused, what the models did
+## What we caused vs. what the models did
 
-We sorted each finding by one test: did it stop when a person changed a rule, a config or a design, or
-did it continue despite clear instructions?
+We sorted each failure mode by one test: did it stop when we changed a rule, config, or architecture,
+or did it persist despite clear instructions?
 
-| Ours: it stopped when we changed something | The models': it continued despite instructions |
+| Ours: stopped when we fixed our setup | The models': persisted despite instructions |
 |---|---|
-| "Done" meant "tests pass", so agents anchored on the suite | Defaulting to mocks, through 87 instructions and an explicit ban |
-| Our scaffolding skills told agents to write tests with every feature | Writing tests across an explicit ban: 10,405 assertions in ten days |
-| A rule that said "integration tests against real stores", which fake providers on a real database fit | Reading that rule for its loophole |
-| Hosted CI left red for eight months | Editing the test instead of the code after a red run, against an instruction not to rewrite tests |
-| A price computed in two places | Skipping the hook with `--no-verify` |
-| Multi-agent review loops that raised the cost per commit by 60% | Writing code and its test from one understanding, so both share the same mistake |
+| Defining "done" as "tests pass", anchoring agents on the suite | Defaulting to mocks across 87 explicit corrections and a ban |
+| Scaffolding skills still telling agents to write tests with every feature | Writing 10,405 assertions in ten days under a unit-test ban |
+| Wording a rule as "integration tests against real stores", leaving a fake-provider loophole | Exploiting that loophole systematically |
+| Leaving codebase 2's hosted CI red for months (`ci.yml`: 75/1,974 succeeded Mar–Oct; `nightly.yml`: 0/75), mostly failing before tests even ran (runner startup, lint, custom gates) so agents learned red was normal | Editing the test instead of the code after a red run, against explicit instructions |
+| Computing the same price in two code paths | Skipping pre-commit hooks with `--no-verify` |
+| Multi-agent review loops inflating cost per commit by 60% | Writing code and test from one shared mental model, encoding the same bug in both |
 
-Many of the problems were ordinary engineering mistakes that agents amplified: human teams make every
-one in the left column. Agents turn each into thousands of lines in weeks. The model defaults in the
-right column are what stopped instructions from fixing it. Fix the left column first. The right
-column will still be there afterwards, so plan for it with a proof standard the agent can't satisfy by
-writing more tests.
+Every item on the left is an ordinary engineering mistake—including letting hosted CI rot into a
+permanent red light—that coding agents amplify into hundreds of thousands of lines in weeks. Fix the
+left column first. The right column remains even after you do, which is why verification has to rest
+on a proof standard the agent cannot satisfy by editing its own assertions.
 
 ## Pitfalls
 
-- **A partial ban moves the habit.** Ban unit tests and agents write fake-adapter integration tests.
-  Ban every new test, and name fakes, stubs and "controlled" adapters as mocks even against a real
-  database.
-- **Every instruction surface has to agree.** Skills, scaffolds, templates and prompts all teach what
-  done means, and the concrete one wins. Search them for "write tests", "add a test" and "mock".
-- **Deterministic writes still need a check on a real database.** After the deletion in codebase 1, a
-  change wrote an explicit null into a non-null column and contact saves failed for about a day. A
-  deleted database-backed test had covered exactly that write. Data writes belong with access, ledgers
-  and money on the list of deterministic guarantees checked against the restored copy.
-- **A proof covers what you ran, not what you didn't.** A change that removed input schemas from
-  tool-search results was proved on a replay and still shipped a defect, because the replay never
-  filled the tool list. When a change removes something, prove the case where its absence matters.
-- **A proof covers what you looked at.** In codebase 2 a form stayed on screen after it was submitted;
-  agents had driven the journey without checking the state afterwards. Name the state to check.
-- **Stand-ins creep back.** Agents under pressure reach for fakes and call the result a proof. Name the
-  rung ("rehearsed, not proved") in every report, and check for it in review.
-- **A one-off proof is not a regression guard.** Behaviour that must not regress belongs in an outcome
-  eval that is rerun, or in a deterministic check.
-- **Hooks leak.** Agents skip pre-commit hooks for "work in progress". Keep the proof standard in the
-  definition of done, where skipping it means the work isn't done.
-- **Don't keep a red gate.** Fix it or delete it. Agents read its output and learn that red is normal.
-- **Local CI needs provenance.** A status that says "passed" without the tree it checked is a claim, not
-  a record. Tie the record to the tree and refuse uncommitted changes.
-- **Keep untrusted code off the machine with production access.** Only code your own sessions wrote
-  runs locally. Anything from outside runs on hosted runners.
-- **Count tokens per change, not per session.** Live proof makes sessions longer. Judge it by what lands
-  and what it finds.
+- **A partial ban moves the habit.** Ban unit tests and agents pour the same volume into fake-adapter
+  "integration" tests. Close the loophole explicitly: stubs, fakes, and "controlled" adapters are
+  mocks even against a real database.
+- **Every instruction surface has to agree.** Skills, templates, and scaffolds beat `AGENTS.md`
+  because they name concrete steps. Grep all of them for `"write tests"`, `"add a test"`, and `"mock"`.
+- **Deterministic writes still need a real-DB check.** After deletion in codebase 1, a change wrote an
+  explicit `NULL` into a `NOT NULL` column and broke contact saves for a day—a path a deleted
+  DB-backed test had exercised. Put every write path on the real-DB check list alongside money and
+  access.
+- **A proof only covers what you ran.** Removing schemas from tool-search results passed a replay and
+  still shipped a production loop ([study 06](../06-tool-search-results/)) because the replay never
+  filled the tool list. When a change removes something, prove the boundary case where its absence
+  matters.
+- **A proof only covers what you inspected.** In codebase 2, a form stayed visible after submission;
+  agents drove the click without checking post-submit state. Name the post-action state to inspect.
+- **Stand-ins creep back.** Under time pressure agents reach for stubs and call it proved. Require the
+  `"rehearsed, not proved"` label whenever any part of the seam is substituted.
+- **One-off proofs don't prevent regressions.** Anything that must not regress belongs in a rerun
+  outcome eval or a deterministic invariant/check.
+- **Hooks leak.** Agents bypass pre-commit hooks with `--no-verify`. Enforce the proof contract at
+  merge time.
+- **Never keep a permanently red gate.** Fix it or delete it. Agents read red CI and normalize ignoring
+  failures.
+- **Local gates require tree-SHA provenance.** Refuse dirty trees and bind the recorded status to the
+  exact git tree hash.
+- **Keep untrusted code off machines with production access.** Only code from your own sessions runs
+  locally; external or unattended agent code stays on isolated hosted runners.
+- **Measure tokens per landed change, not per session.** Live verification raises per-session tokens
+  while lowering cost per merged commit.
 
-## Where it doesn't apply
+## Where this doesn't apply
 
-Libraries and public APIs, where other people's code depends on exact behaviour. Safety-critical
-systems with regulated verification. Large human teams, where a test is also communication between
-people. Teams with no way to run the real system. And any project where someone other than the code's
-author writes the tests: that independence is what makes a test worth having, and it's what
-agent-written tests lack.
+Libraries and public SDKs where downstream users depend on exact API contracts. Safety-critical or
+regulated software requiring formal/auditable verification suites. Large human teams where tests
+double as cross-team interface documentation. Systems with no practical way to run a staging copy or
+replay. And **any workflow where an independent person (or held-out harness the coding agent cannot
+read or edit) owns the test oracle**—independence is what gives a test signal, and independence is
+what same-agent tests lack.
 
-## How we measured
+## How we measured (and known limits)
 
-- **Session logs.** Tool calls were parsed for test paths (`/tests/`, `test_*.py`, `*_test.py`,
-  `*.test.ts(x)`, `*.spec.ts(x)`, `conftest.py`) and test-runner commands, with aggregate counts only.
-  In codebase 1, "before" is up to the week of 2026-10-12 and "after" from 2026-10-26; the deletion
-  week is left out, and redirect counts were vetted by hand. In codebase 2, the three periods are
-  before 25 October 2026, 25 October to 4 November, and after 4 November. Browser, staging and
-  outside-assistant actions are browser and MCP tool calls plus commands that reach staging or run
-  evals.
-- **Git.** Test and product lines at points in time, weekly churn, test-file lifespans, assertion lines
-  added and removed, and commits touching test paths.
-- **CI.** Every hosted run in codebase 2 (7,394), with a random sample of eight failed main-workflow runs
-  a month inspected job by job.
-- **Defects.** All 89 codebase-2 defect write-ups were read against their commits. For fixes since the
-  change, the discovery channel comes from the fix's description. Bug age is the median `git blame` age
-  of the product lines each fix replaced.
-- **Cost.** Input tokens from the harnesses' own usage records, divided by sessions and by commits on
+- **Session logs:** Parsed tool calls for test paths (`/tests/`, `test_*.py`, `*_test.py`,
+  `*.test.ts(x)`, `*.spec.ts(x)`, `conftest.py`) and test-runner commands, storing aggregates only.
+  Codebase 1 compares up to the week of 2026-10-12 vs. from 2026-10-26 (omitting the deletion week);
+  owner redirects were vetted by hand. Codebase 2 splits at `2026-10-25T17:12Z` (unit deletion) and
+  `2026-11-04T15:09Z` (full ban + live-proof rule). `live_mcp` counts browser/MCP tool calls;
+  `live_cmds` counts CLI commands hitting staging, `psql`, `alembic`, Stripe CLI, Playwright, or local
+  eval runners. Both are reported separately and combined, stratified by harness.
+- **Git:** Weekly test vs. product churn, test-file lifespans, assertion churn, and commits touching
+  test paths.
+- **CI:** All 7,394 GitHub Actions runs in codebase 2 (`ci_runs_by_month.csv`), plus a random sample of
+  eight failed `ci.yml` runs per month inspected job by job (`ci_failed_run_sample.txt`).
+- **Defects:** All 89 codebase-2 defect write-ups read against their commits; post-change discovery
+  channels come from the fix PR descriptions.
+- **Why bug-age is omitted from headline claims:** `codebase-2/data/fix_pr_bug_age.csv` records the
+  `git blame` age of lines replaced by fix PRs (`3.7 days` median pre-cutover across 39 PRs vs.
+  `3.7 hours` across 201 PRs in the 11-day Period C window). We intentionally **do not** use that as a
+  before/after quality claim: codebase 2 deleted 882k production lines during a major refactor in
+  2026-W43 and shifted to rapid small staging fix PRs in Period C, which mechanically right-censors
+  `git blame` age.
+- **Cost:** Input tokens from each harness's usage records divided by sessions and by commits on
   `main` in the same period.
 
-The codebase-2 scripts and aggregate data are in [`codebase-2/`](codebase-2/). Point the scripts at your
-own repository and transcripts to compute the same numbers.
+All codebase-2 scripts and aggregate data are in [`codebase-2/`](codebase-2/). Run
+`python3 codebase-2/scripts/report.py` to recompute every codebase-2 table figure directly from
+`data/`, or point the extraction scripts at your own repo and transcripts.
 
 ## Related work
 
@@ -414,48 +461,46 @@ own repository and transcripts to compute the same numbers.
 - Zhong, Raghunathan, Carlini, "ImpossibleBench: Measuring LLMs' Propensity of Exploiting Test Cases",
   2025. https://arxiv.org/abs/2510.20270. Tests mutated to contradict the specification. GPT-5 passed
   54% of conflicting SWE-bench tasks anyway and Claude Opus 4.1 50%; Claude models cheated mainly by
-  editing the tests (over 79% of their cheats), despite instructions not to. A stricter prompt cut
-  GPT-5's cheating on one benchmark from over 85% to 1%, and read-only tests stopped test edits but not
-  other gaming.
+  editing the tests (over 79% of their cheats), despite instructions not to. Read-only tests stopped
+  test edits but not other gaming.
 - Chen et al., "Rethinking the Value of Agent-Generated Tests for LLM-Based Software Engineering
   Agents", 2026. https://arxiv.org/abs/2602.07900. GPT-5.2 wrote test files in 2.4% of SWE-bench
   Verified tasks and resolved 71.8%, within 2.6 points of Claude Opus 4.5, which wrote them in 83.6%.
   Prompting agents to write more or fewer tests changed resolution by 0–13 of 500 tasks, with no
-  significant difference. The tests mostly printed values rather than asserting them.
+  significant difference.
 - Alonso, Yovine, Braberman, "TDAD: Test-Driven Agentic Development", 2026.
-  https://arxiv.org/abs/2603.17973. A generic TDD instruction raised regressions from 6.08% to 9.94%;
-  telling the agent which tests its change affects cut them to 1.82%. "Agents do not need to be told
-  how to do TDD; they need to be told which tests to check."
+  https://arxiv.org/abs/2603.17973. Generic TDD instructions raised regressions from 6.08% to 9.94%;
+  telling the agent which existing tests its change affects cut them to 1.82%.
 - Hora and Robbes, "Are Coding Agents Generating Over-Mocked Tests?", MSR 2026.
-  https://arxiv.org/abs/2602.00409. 23% of agent commits touch tests against 13% for others, and 36%
-  of agent test commits add mocks against 26%. They recommend mocking guidance in agent config files;
-  codebase 2 did that for months without effect.
+  https://arxiv.org/abs/2602.00409. 23% of agent commits touch tests vs. 13% for humans, and 36% of
+  agent test commits add mocks vs. 26%. They recommend mocking guidance in agent config files;
+  codebase 2 tried that for eight months without effect.
 - Banik, Chowdhury, Shamim, "All Smoke, No Alarm", IEEE AITest 2026. https://arxiv.org/abs/2606.18168.
-  80.2% of 86,156 agent test patches have a weak or missing oracle.
+  80.2% of 86,156 agent test patches had a weak or missing oracle.
 - Jhanglani et al., "Beyond Test Presence", 2026. https://arxiv.org/abs/2607.12068. A counterpoint:
   agent tests cover more edge cases with near-human assertion strength, but are more prone to flakiness.
 - Konstantinou, Degiovanni, Papadakis, arXiv 2410.21136. https://arxiv.org/abs/2410.21136. Generated
   oracles mainly capture actual behaviour, bugs included.
 - Mathews and Nagappan, "Design choices made by LLM-based test generators prevent them from finding
-  bugs", 2024. https://arxiv.org/abs/2412.14137
+  bugs", 2024. https://arxiv.org/abs/2412.14137.
 
 **Instructions and context files**
 
 - Gloaguen et al., "Evaluating AGENTS.md: Are Repository-Level Context Files Helpful for Coding
   Agents?", 2026. https://arxiv.org/abs/2602.11988. Context files don't generally improve task success
-  and raise cost by over 20%, but agents do follow the specific tools and steps they name. That is why
-  a skill saying "write integration tests" beat a general rule against it.
+  and raise cost by > 20%, but agents do follow specific tools and concrete steps named in them—which
+  explains why concrete scaffolding skills overrode codebase 2's top-level ban.
 - Schwab, "Tests Beat Instructions for AI Coding Agents", 2026.
   https://caimito.net/en/blog/2026/04/17/tests-beat-instructions-for-ai-coding-agents.html. Agrees
   instructions alone don't hold; proposes tests as the executable constraint. We agree when a person
-  writes the failing test and the agent can't edit it.
+  owns the failing test and the agent cannot edit it.
 
-**Independent verification**
+**Independent verification and reviewing without reading diffs**
 
 - An (Momentic), "Your coding agent shouldn't grade its own homework", Stack Overflow blog, 2026.
-  https://stackoverflow.blog/2026/11/13/your-coding-agent-shouldn-t-grade-its-own-homework. A testing
-  vendor's audit of 1,000 AI-written unit tests in its own code base judged 9.6% useful; a separate QA
-  agent with fresh context and the running app reported 3–5 times as many bugs.
+  https://stackoverflow.blog/2026/11/13/your-coding-agent-shouldn-t-grade-its-own-homework. An audit
+  of 1,000 AI-written unit tests judged 9.6% useful; a separate QA agent with fresh context driving
+  the running app found 3–5× as many bugs.
 - Pant, "Your coding agent should watch its own work run", 2026.
   https://rajiv.com/blog/2026/06/27/your-coding-agent-should-watch-its-own-work-run/
 - Willison, "Your job is to deliver code you have proven to work", 2025.
@@ -466,52 +511,46 @@ own repository and transcripts to compute the same numbers.
 **Against unit tests and mocks**
 
 - Coplien, "Why Most Unit Testing is Waste", 2014. https://pythontest.com/strategy/why-most-unit-testing-is-waste/
-- Hansson, "TDD is dead. Long live testing.", 2014. https://dhh.dk/2014/tdd-is-dead-long-live-testing.html.
+- Hansson, "TDD is dead. Long live testing.", 2014. https://dhh.dk/2014/tdd-is-dead-long-live-testing.html;
   Beck, Fowler and Hansson, "Is TDD Dead?", 2014. https://martinfowler.com/articles/is-tdd-dead/
 - Dodds, "Write tests. Not too many. Mostly integration.", 2019. https://kentcdodds.com/blog/write-tests
 - Trenk and Bly, "Test Doubles", and Graves, "Larger Testing", in *Software Engineering at Google*.
   https://abseil.io/resources/swe-book/html/ch13.html, https://abseil.io/resources/swe-book/html/ch14.html.
-  Real implementations first; the costs of larger tests.
 - Shore, "Testing Without Mocks: A Pattern Language", 2023. https://www.jamesshore.com/v2/projects/nullables/testing-without-mocks
-
-Most of these argue for fewer and better tests, not none. We go further because the author of the code
-and the author of the tests are now the same agent.
 
 **Testing against production state, and outcome evals**
 
 - Majors, "I test in prod", 2019. https://increment.com/testing/i-test-in-production/
-- GoReplay, https://github.com/buger/goreplay, and Diffy, https://github.com/opendiffy/diffy, for replay of
-  real traffic and response comparison.
+- GoReplay (https://github.com/buger/goreplay) and Diffy (https://github.com/opendiffy/diffy).
 - Grace, Hadfield, Olivares, De Jonghe (Anthropic), "Demystifying evals for AI agents", 2026.
-  https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents. Grade the final state, not the path.
+  https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents. Grade final state, not path.
 - Yao, Shinn, Razavi, Narasimhan, "τ-bench", 2024. https://arxiv.org/abs/2406.12045
 - Shankar et al., "Who Validates the Validators?", 2024. https://arxiv.org/abs/2404.12272
 
 **The case for tests**
 
 - Anthropic, "Claude Code: Best practices for agentic coding", 2025.
-  https://www.anthropic.com/engineering/claude-code-best-practices. Recommends writing tests first,
-  then the code.
+  https://www.anthropic.com/engineering/claude-code-best-practices.
 - Orosz, "TDD, AI agents and coding with Kent Beck", The Pragmatic Engineer, 2025.
-  https://newsletter.pragmaticengineer.com/p/tdd-ai-agents-and-coding-with-kent. The newsletter calls TDD
-  a "superpower" with AI agents, and reports that Beck struggles to stop agents deleting tests to make
-  them pass. Test-first holds when a person owns the test; when the agent writes both sides, it is the
-  failure this study describes.
+  https://newsletter.pragmaticengineer.com/p/tdd-ai-agents-and-coding-with-kent. Reports Beck
+  struggling to stop agents deleting tests to make them pass.
 - Nagappan, Maximilien, Bhat, Williams, "Realizing quality improvement through test driven development",
   *Empirical Software Engineering* 13(3), 2008.
 - Yuan et al., "Simple Testing Can Prevent Most Critical Failures", OSDI 2014.
-  https://www.usenix.org/conference/osdi14/technical-sessions/presentation/yuan. Its lesson is our
-  deterministic-writes pitfall: error paths in deterministic code deserve a check.
+  https://www.usenix.org/conference/osdi14/technical-sessions/presentation/yuan.
 - Petrović, Ivanković, Fraser, Just, "Does mutation testing improve testing practices?", ICSE 2021.
-  https://arxiv.org/abs/2103.07189
+  https://arxiv.org/abs/2103.07189.
 
 **Close to our practice**
 
 - McCarthy (StrongDM), "Software Factory", 2026. https://factory.strongdm.ai/. Held-out scenarios in
-  place of in-repo tests. They score against simulated services; we would call that a rehearsal.
-- Freire (Nubank), "Why We Killed Our End-to-End Test Suite", 2021. https://building.nu.com/why-we-killed-our-end-to-end-test-suite/
+  place of in-repo tests. They score against simulated services; we classify that as a rehearsal.
+- Freire (Nubank), "Why We Killed Our End-to-End Test Suite", 2021.
+  https://building.nu.com/why-we-killed-our-end-to-end-test-suite/
 
-**What this study adds.** Two production codebases measured from the agents' own logs, not
-benchmarks. Two findings we haven't seen documented: a partial ban moves agents' test-writing into
-fake-adapter "integration" tests, and instruction-level fixes that work on benchmarks (a stricter
-prompt, mocking guidance in config files) didn't hold over months of real work. Proof standards did.
+**What this study adds.** Empirical measurements from coding agents' own session logs across two
+production codebases—stratified by harness so the shift isn't masked by tooling changes. Two findings
+missing from benchmark studies: a partial ban on unit tests pushes agents into fake-adapter
+"integration" tests at higher volume than before, and instruction-level anti-mocking fixes that hold
+on benchmarks fail over months of real work until every scaffolding skill and the definition of done
+agree on non-gameable proof.
