@@ -1,16 +1,16 @@
 # 07 · Fixing Self-Hosted Agent Search: Engine Mixes and SearXNG's Silent Date-Filter Drop
 
-*Taking an infra-first stance on agent web search: why bad search results are usually silent
-metasearch bugs rather than prompting problems—how fixing an unmeasured engine mix cut off-topic
+*Taking an infra-first position on agent web search: why bad search results are usually silent
+metasearch bugs rather than prompting problems, how fixing an unmeasured engine mix cut off-topic
 hits from `26.1%` to `1.7%`, and how SearXNG's `time_range` parameter silently drops engines
 without reporting them.*
 
 ---
 
-## Our stance on self-hosted agent web search
+## My position on self-hosted agent web search
 
 When a research agent brings back garbage web results, teams almost always reach for the LLM layer
-first—rewriting search prompts, adding query-expansion steps, or blaming the model for weak
+first, rewriting search prompts, adding query-expansion steps, or blaming the model for weak
 research judgment.
 
 > **Bad agent web search is usually a silent metasearch-infrastructure failure, not a prompting
@@ -26,7 +26,7 @@ more than every prompt tweak combined**:
 1. **Measuring engine survival and down-weighting quote-droppers** cut off-topic top-5 hits from
    **`26.1%` to `1.7%`** across 36 named-company searches.
 2. **Removing `time_range` from general web search** stopped SearXNG from silently collapsing
-   3-engine mixes to 1 or 0 engines—where on-topic query-term overlap had plummeted from **`78.6%`
+   3-engine mixes to 1 or 0 engines, where on-topic query-term overlap had plummeted from **`78.6%`
    to `22.7%`**.
 
 Everything in the second half is reproducible at **`$0` LLM spend** against any stock SearXNG
@@ -57,30 +57,30 @@ if search_query.time_range and not self.engine.time_range_support:
 ```
 
 The caller skips any engine returning `None` and moves on. **Nothing is written to
-`unresponsive_engines`, and no JSON field reports the skip.** The rationale is fair—undated results
-shouldn't pollute a dated search—but the API response makes a zero-engine skip look identical to
+`unresponsive_engines`, and no JSON field reports the skip.** The rationale is fair (undated results
+shouldn't pollute a dated search), but the API response makes a zero-engine skip look identical to
 *"the web has zero matching pages."* (SearXNG's API docs describe `time_range` as *"Time range of
-search for engines which support it"*, which reads like unsupported engines ignore the filter rather
-than disappearing.)
+search for engines which support it"*, which reads as if unsupported engines ignore the filter
+rather than disappearing.)
 
 On the tested version (`2026.10.17+3afd94926`), `bing`, `duckduckgo web`, `qwant`, `wikipedia`, and
 `wikidata` declare `time_range_support = false`; `duckduckgo`, `google`, `google cse`, `brave`,
-`yandex`, and `yahoo` declare `true`. Any instance relying on Bing + DuckDuckGo HTML—often the two
-engines that actually survive residential/VPS rate limits—loses **both** on every dated search.
+`yandex`, and `yahoo` declare `true`. Any instance relying on Bing + DuckDuckGo HTML (often the two
+engines that actually survive residential/VPS rate limits) loses **both** on every dated search.
 
 ---
 
 ## 2. Production impact (three months)
 
-Our research agent queried a private SearXNG instance for named local companies, people, and recent
+The research agent queried a private SearXNG instance for named local companies, people, and recent
 news, passing results plus answering-engine metadata back to the model.
 
 ### Fix 1: Measure the mix and weight down quote-droppers
 On one morning, four runs made 144 searches: DuckDuckGo's API engine failed every call, Google CSE
-suspended mid-run, and Bing was left answering alone—turning a search for a local insurance agency
+suspended mid-run, and Bing was left answering alone, turning a search for a local insurance agency
 into pages about a famous singer with the same surname (`57/58` Bing-only hits off-topic).
 
-We turned off the permanently failing engine, set Bing's weight to `0.3` (so Bing fills gaps without
+I turned off the permanently failing engine, set Bing's weight to `0.3` (so Bing fills gaps without
 outranking pages two engines agree on), kept DuckDuckGo HTML, and added Yandex (the free engine
 keeping quoted phrases in that day's checks). Measured across 36 named-company searches in three
 interleaved bursts at production concurrency:
@@ -101,9 +101,10 @@ removed for rate limits) and Yandex supported time ranges:
 
 In the 5-day window, the query's first distinctive word appeared in **`78.6%`** of unfiltered
 results (`138` searches, `912` results) vs. **`22.7%`** of date-filtered results (`21` non-empty
-searches, `154` results)—producing basketball scores, police reports, and horoscope videos for local
-company queries. Removing `time_range` from general search (keeping it only on `news`, where Bing
-News supports it) restored 2–3 answering engines on all 9 dated general searches the following week.
+searches, `154` results), producing basketball scores, police reports, and horoscope videos for
+local company queries. Removing `time_range` from general search (keeping it only on `news`, where
+Bing News supports it) restored 2–3 answering engines on all 9 dated general searches the following
+week.
 
 *Why post-filtering by date doesn't work:* across one full month of agent searches, only **157 of
 8,051 results (`2.0%`)** carried a publication date at all.
@@ -127,8 +128,8 @@ committed in `results/searches.jsonl` (`python3 mix.py report` runs offline).
 | `yandex` | 15 | 96% | timeout (5) |
 | `duckduckgo` | 15 | 100% | CAPTCHA (5) |
 | `duckduckgo web` | 12 | 100% | parsing error (8) |
-| `google`, `brave`, `qwant`, `yahoo` | **0** | — | access denied / 429 / HTTP error (20 each) |
-| `wikipedia` | 0 | — | infoboxes for bare entities only |
+| `google`, `brave`, `qwant`, `yahoo` | **0** | - | access denied / 429 / HTTP error (20 each) |
+| `wikipedia` | 0 | - | infoboxes for bare entities only |
 
 ### Engine mixes with and without `time_range=month`
 
@@ -145,7 +146,7 @@ xychart-beta
 | `bing + ddg web + yandex` | none | `0 / 20` | **2.3** | 18 | 91% | 0 |
 | `bing + ddg web + yandex` | month | `6 / 20` | **0.7** | **0** | 93% | **20** |
 | `bing + ddg web` | none | `0 / 20` | 1.6 | 12 | 88% | 0 |
-| `bing + ddg web` | month | **`20 / 20`** | **0.0** | **0** | — | **20** |
+| `bing + ddg web` | month | **`20 / 20`** | **0.0** | **0** | - | **20** |
 | `ddg web + yandex` | none | `2 / 20` | 1.3 | 8 | 97% | 0 |
 | `ddg web + yandex` | month | `6 / 20` | 0.7 | 0 | 94% | **20** |
 | `stock general` (`ddg + google cse + brave`) | none | `15 / 20` | 0.25 | 0 | 100% | 0 |
@@ -153,7 +154,7 @@ xychart-beta
 
 Three takeaways jump straight out of that table:
 - **Every dated search collapsed the 3-engine mix to ≤ 1 engine**, and turned `bing + ddg web` into
-  **`20/20` empty searches with an empty `unresponsive_engines` list**—telling an agent the web has
+  **`20/20` empty searches with an empty `unresponsive_engines` list**, telling an agent the web has
   nothing from the last month on Firefox releases or the Linux kernel.
 - **Stock SearXNG general search collapsed within 20 minutes of light traffic** (`15/20` empty):
   Brave was 429'd from call #1, DuckDuckGo hit CAPTCHAs on `15/20`, and SearXNG's borrowed public
@@ -166,8 +167,8 @@ Three takeaways jump straight out of that table:
 
 ## 4. Practitioner checklist for self-hosted agent web search
 
-1. **Measure engine survival from your actual deployment IP—and re-measure after image upgrades.**
-   Half of candidate engines returned zero results from our IP; Startpage rejected SearXNG's HTTP
+1. **Measure engine survival from your actual deployment IP, and re-measure after image upgrades.**
+   Half of candidate engines returned zero results from my IP; Startpage rejected SearXNG's HTTP
    client even when plain requests succeeded. Disable permanently dead engines so remaining failure
    entries carry signal.
 2. **Keep at least three answering engines, with at least one preserving quoted phrases.**
@@ -177,10 +178,11 @@ Three takeaways jump straight out of that table:
    prevent empty results without outranking pages two other engines agree on.
 4. **Expose `engines_answered` alongside `unresponsive_engines` in the tool output.** A 1-engine
    result is weak evidence, and an agent should know when quorum dropped.
-5. **Do not forward `time_range` to general web search.** Put dates/years in query text, or route
-   recency queries to `categories=news` (where Bing News supports `time_range`). If you must forward
-   `time_range`, diff requested engines against `/config`'s `time_range_support` and report skipped
-   engines explicitly. (Watch for the identical silent skip on **page 2+** for non-paging engines.)
+5. **Do not forward `time_range` to general web search.** Put dates and years in query text, or
+   route recency queries to `categories=news` (where Bing News supports `time_range`). If you must
+   forward `time_range`, diff requested engines against `/config`'s `time_range_support` and report
+   skipped engines explicitly. (Watch for the identical silent skip on **page 2+** for non-paging
+   engines.)
 6. **Never rely on borrowed keys.** SearXNG's stock Google CSE borrows a public key that rate-limits
    within minutes; bring your own key if you need Google results.
 
@@ -216,7 +218,7 @@ Files: [`queries.py`](queries.py), [`mix.py`](mix.py) (standard library only),
   (https://github.com/searxng/searxng/issues/3243), #3400
   (https://github.com/searxng/searxng/issues/3400), #3115
   (https://github.com/searxng/searxng/issues/3115), #2698/#3358 (Bing time range), and Discussion
-  #1559 (https://github.com/searxng/searxng/discussions/1559 — the `return None` skip path); Open
+  #1559 (https://github.com/searxng/searxng/discussions/1559; the `return None` skip path); Open
   WebUI SearXNG guide
   (https://docs.openwebui.com/features/chat-conversations/web-search/providers/searxng/).
 - **Metasearch & rank fusion:** Meng, Yu, Liu, *"Building efficient and effective metasearch
